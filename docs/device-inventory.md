@@ -154,7 +154,7 @@ MAC rather than its permanent address.
 
 | Interface | MAC | Address | Connection |
 |-----------|-----|---------|------------|
-| `nic0` / Intel I217-V | `00:23:24:7a:87:96` | `10.0.10.11` | SW02 / PP25; `vmbr0` bridge |
+| `nic0` / Intel I217-V | `00:23:24:7a:87:96` | `10.0.10.11` | SW08 (native MAC verified); `vmbr0` bridge; patch-panel segment untraced |
 
 ### cp2-pve
 
@@ -220,7 +220,7 @@ MAC rather than its permanent address.
 
 | Interface | MAC | Address | Connection |
 |-----------|-----|---------|------------|
-| `nic0` / Intel I217-V | `00:23:24:6b:dc:f9` | `10.0.10.14` | SW08 / PP28; `vmbr0` bridge |
+| `nic0` / Intel I217-V | `00:23:24:6b:dc:f9` | `10.0.10.14` | SW02 (native MAC verified); `vmbr0` bridge; patch-panel segment untraced |
 
 ### switch-core
 
@@ -773,10 +773,10 @@ passive cable paths, not separately discoverable network devices.
 
 | Switch Port | Patch Path | Device / Purpose |
 |-------------|------------|------------------|
-| SW02 | PP25 | `cp1-pve` |
+| SW02 | PP25 recorded, not retraced | `worker1-pve`; switch alias still says `cp1.pve` |
 | SW04 | PP26 | `cp2-pve` |
 | SW06 | PP27 | `cp3-pve` |
-| SW08 | PP28 | `worker1-pve` |
+| SW08 | PP28 recorded, not retraced | `cp1-pve`; switch alias still says `worker1.pve` |
 | SW10 | PP29 | `storage-pve` first management NIC |
 | SW12 | PP30 | `storage-pve` second management NIC |
 | SW14 | PP31 | `storage-bmc` |

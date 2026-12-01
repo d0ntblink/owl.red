@@ -14,13 +14,17 @@
           - wifi_apply_allowed | bool
           - ansible_host == '10.0.10.2'
           - ansible_connection == 'local'
-          - wifi_switch_phase in ['prepare', 'test', 'apply', 'rollback', 'ingress-plan', 'ingress-apply', 'ingress-rollback']
+          - wifi_switch_phase in ['prepare', 'test', 'apply', 'rollback', 'ingress-plan', 'ingress-apply', 'ingress-rollback', 'native-plan']
+          - (wifi_compute_port | default(0) | int == 0) or wifi_switch_phase in ['ingress-plan', 'ingress-apply', 'ingress-rollback']
 
     - name: Reconcile the bounded AP trunk or dedicated endpoint ingress with native-state guards
       swos_ap:
         password: "{{ swos_password }}"
         phase: "{{ wifi_switch_phase }}"
         ingress_access_ports: "{{ ingress_hardening.access_ports | default([]) }}"
+        compute_access_ports: "{{ ingress_hardening.compute_access_ports }}"
+        compute_port: "{{ wifi_compute_port | default(0) }}"
+        native_candidate: "{{ ingress_hardening.native_membership_candidate }}"
         declared:
           '20': "{{ (vlans | selectattr('vlan_id', 'equalto', 20) | first).member_ports }}"
           '30': "{{ (vlans | selectattr('vlan_id', 'equalto', 30) | first).member_ports }}"

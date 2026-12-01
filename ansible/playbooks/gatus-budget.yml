@@ -1,0 +1,147 @@
+---
+- name: Measure two real Gatus client paths on CP2 for one fixed week
+  hosts: cp2_pve
+  gather_facts: false
+  become: true
+  vars:
+    budget_phase: plan
+    owned: /usr/local/lib/owl-gatus-budget
+    unit: /etc/systemd/system/owl-gatus-budget.service
+    binary_sha: fe90274df34154770b9455ab036555b602dccbea709be398b640e45eeed48f53
+  tasks:
+    - name: Require this host and explicit opt-in for changes
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'cp2_pve' and ansible_host == '10.0.10.12'
+          - budget_phase in ['plan','install','stop']
+          - budget_phase == 'plan' or (budget_allowed | default(false) | bool and not ansible_check_mode)
+    - name: Verify native identity and ownership
+      ansible.builtin.shell: |
+        set -eu
+        test "$(hostname -s)" = cp2
+        test "$(cat /sys/class/net/vmbr0/address)" = '00:23:24:70:ef:b0'
+        if test -f {{ owned }}/start; then
+          test "$(stat -c '%u:%a:%F' {{ owned }}/start)" = '0:644:regular file'
+          test "$(stat -c '%u:%a:%F' {{ owned }})" = '0:755:directory'
+          grep -Ex '[0-9]{10}' {{ owned }}/start
+          test ! -e {{ unit }} || grep -Fxq '# Managed by owl.red/gatus-budget' {{ unit }}
+        else
+          for f in {{ owned }} {{ unit }} /run/owl-gatus-budget /var/lib/owl-gatus-budget /var/lib/private/owl-gatus-budget; do
+            test ! -e "$f" && test ! -L "$f"
+          done
+          test -z "$(ss -lntH 'sport = :19094')"
+          test "$(df --output=avail -B1 /var/lib | tail -1)" -gt 5368709120
+          echo new
+        fi
+      register: owner
+      changed_when: false
+    - name: Disable only the pilot without removing its data
+      ansible.builtin.systemd_service:
+        name: owl-gatus-budget.service
+        state: stopped
+        enabled: false
+      when: budget_phase == 'stop' and owner.stdout != 'new'
+    - name: Install finite pilot
+      when: budget_phase == 'install'
+      block:
+        - name: Check the prepared controller binary from the signed Debian archive
+          ansible.builtin.stat:
+            path: "{{ budget_binary }}"
+            checksum_algorithm: sha256
+          delegate_to: localhost
+          become: false
+          register: candidate
+        - ansible.builtin.assert:
+            that: candidate.stat.isreg and candidate.stat.checksum == binary_sha
+        - name: Verify native runtime dependencies
+          ansible.builtin.command: /usr/bin/python3 -c 'import bcrypt, hashlib, sqlite3; assert hasattr(hashlib,"file_digest")'
+          changed_when: false
+        - ansible.builtin.file:
+            path: "{{ owned }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+        - name: Retain the immutable host-clock start slot
+          ansible.builtin.shell: |
+            set -eu
+            umask 022
+            set -C
+            printf '%s\n' "$(( $(date +%s) / 300 * 300 ))" > {{ owned }}/start
+          when: owner.stdout == 'new'
+        - name: Install only the standalone verified server
+          ansible.builtin.copy: {src: "{{ budget_binary }}", dest: "{{ owned }}/prometheus", mode: "0755"}
+          notify: Restart pilot
+        - name: Install the pinned-target scrape and private observer
+          ansible.builtin.copy: {src: "../../monitoring/{{ item.src }}", dest: "{{ owned }}/{{ item.dest }}", mode: "0644"}
+          loop:
+            - {src: gatus-budget.py, dest: observe.py}
+            - {src: gatus-budget.yml, dest: scrape.yml}
+          notify: Restart pilot
+        - name: Restrict the resolver input to this process
+          ansible.builtin.copy:
+            dest: "{{ owned }}/hosts"
+            mode: "0644"
+            content: |
+              127.0.0.1 localhost
+              10.0.10.201 gatus.owl.red
+          notify: Restart pilot
+        - name: Install the private budgeted unit
+          ansible.builtin.copy:
+            dest: "{{ unit }}"
+            mode: "0644"
+            content: |
+              # Managed by owl.red/gatus-budget
+              [Unit]
+              Description=Finite private Gatus metrics cost pilot
+              After=network-online.target
+              StartLimitIntervalSec=3600
+              StartLimitBurst=5
+              [Service]
+              Type=simple
+              ExecStart=/usr/bin/python3 {{ owned }}/observe.py run
+              DynamicUser=yes
+              StateDirectory=owl-gatus-budget
+              StateDirectoryMode=0700
+              RuntimeDirectory=owl-gatus-budget
+              RuntimeDirectoryMode=0700
+              UMask=0077
+              NoNewPrivileges=yes
+              PrivateTmp=yes
+              PrivateDevices=yes
+              ProtectHome=yes
+              ProtectSystem=strict
+              CapabilityBoundingSet=
+              ProtectKernelTunables=yes
+              ProtectControlGroups=yes
+              RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+              IPAddressDeny=any
+              IPAddressAllow=127.0.0.1/32 10.0.10.201/32
+              BindReadOnlyPaths={{ owned }}/hosts:/etc/hosts
+              MemoryMax=384M
+              MemorySwapMax=0
+              CPUQuota=30%
+              Nice=10
+              TasksMax=64
+              KillMode=mixed
+              TimeoutStopSec=22s
+              Restart=on-failure
+              RestartSec=60s
+              [Install]
+              WantedBy=multi-user.target
+          notify: Restart pilot
+        - name: Verify unit before activation
+          ansible.builtin.command: systemd-analyze verify {{ unit }}
+          changed_when: false
+        - ansible.builtin.meta: flush_handlers
+        - name: Enable the pilot without renewing its deadline
+          ansible.builtin.systemd_service:
+            name: owl-gatus-budget.service
+            enabled: true
+            state: started
+  handlers:
+    - name: Restart pilot
+      ansible.builtin.systemd_service:
+        name: owl-gatus-budget.service
+        daemon_reload: true
+        state: restarted

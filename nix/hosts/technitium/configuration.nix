@@ -7,7 +7,7 @@ let
   # Source of truth: gitops/technitium/ in the owl.red repo.
   syncScript = pkgs.writeShellApplication {
     name = "technitium-sync";
-    runtimeInputs = [ pkgs.git pkgs.curl pkgs.jq ];
+    runtimeInputs = [ pkgs.git pkgs.curl pkgs.jq pkgs.bind pkgs.bind.dnsutils pkgs.gawk pkgs.coreutils pkgs.diffutils ];
     text = builtins.readFile ./sync.sh;
   };
 in

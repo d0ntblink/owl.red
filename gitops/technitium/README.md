@@ -9,6 +9,23 @@ separate Debian/openNDS VM 104. Its 2.4 GHz SSID is enabled. See the
 [Wi-Fi architecture](../../docs/guides/wifi-architecture.md) for enforcement,
 the source-restricted read-only lease adapter and accepted isolation policy.
 
+To check the advertised time servers without changing leases or clocks, run
+from the repository root using the existing authenticated edge-host route:
+
+```bash
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+  -i "$HOME/.ssh/id_ed25519_owl_ansible" root@10.0.10.3 \
+  'pct exec 200 -- /run/current-system/sw/bin/setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs /run/current-system/sw/bin/python3 -' \
+  < scripts/vlan-ntp-check.py
+```
+
+The [probe](../../scripts/vlan-ntp-check.py) binds CT200's actual `.30`
+address on each subnet, checks the corresponding `.1` for a correlated NTP
+server reply, and exits nonzero if any path fails. All five passed after the
+[guest input repair](../../terraform/proxmox/guest-portal/README.md#guest-facing-ntp-acceptance).
+This proves those network paths and the server-reported synchronization state;
+it does not prove that a handset used DHCP option 42 or changed its clock.
+
 CT200 stage 4 has native management plus tagged 20/40/50/30, IPv4 and stable ULA
 DNS addresses. Earlier VLAN plumbing qualification included RA/SLAAC and
 dual-stack policy; the production guest enforcement path intentionally denies IPv6.
@@ -129,10 +146,10 @@ The sync logic lives in `nix/hosts/technitium/sync.sh`, embedded into the LXC's 
 store by `nix/hosts/technitium/configuration.nix`. The timer is declared in the same
 NixOS config.
 
-1. `git fetch` + `reset --hard origin/main` into `/opt/owl.red`.
+1. Fetch and fast-forward the clean `main` checkout in `/opt/owl.red`. A detached, dirty, locally advanced or divergent checkout fails instead of discarding work.
 2. Validate the scope manifest and Nix-owned `DHCP_ENABLE_ALLOWED` lock; reject enabled intent while the lock is false, missing scopes, or unmanaged enabled scopes.
-3. Disable scopes with disabled intent and verify API read-back, including on an unchanged Git SHA.
-4. Skip the full pass only when the SHA and desired serving state match. Otherwise, quiesce all managed DHCP scopes before updating settings, zones, scope properties and confirmed reservations.
+3. If an [exact zone-only transition](#single-record-publication) is armed, run that path **instead** of the steps below. Normally, disable scopes with disabled intent and verify API read-back, including on an unchanged Git SHA.
+4. Skip the full pass only when the SHA and desired serving state match. Otherwise, validate all zone inputs before quiescing managed DHCP scopes to update settings, zones, scope properties and confirmed reservations.
 5. Enable only explicitly requested scopes, only with host activation allowed, and only after data application succeeds. Verify serving state before recording the SHA.
 
 Reservations are upserted (existing lease for a MAC is removed first, then re-added),
@@ -144,8 +161,77 @@ DHCP update mechanism. Review that maintenance behavior before lifting the lock.
 Zone import need not set the live SOA serial equal to the source serial; compare
 intended records and inspect the live serial separately.
 
+### Single-record publication
+
+CT200 generation 12 has an opt-in maintenance path for changing one existing
+ordinary A record in the unsigned `owl.red` primary. Without the authorization
+file the normal full-sync policy is unchanged. **Do not publish first and
+arm afterward.**
+
+1. Prepare one direct child of the **currently applied** commit on a local
+   branch. Its only changed file must be `gitops/technitium/zones/owl.red.zone`.
+   Change one address and advance the source SOA serial; keep the TTL, name,
+   other records and SOA fields unchanged. Verify the client identity and read
+   back the old authoritative answer. Check Fleet will see no bundle changes.
+2. Coordinate exclusive publication of that commit. While both `origin/main`
+   and CT200's `last-sha` still equal the reviewed parent, atomically install
+   `/var/lib/technitium-sync/zone-only.json` on CT200, root-owned mode `0600`.
+   Its exact fields are `from` and `to` (full commit IDs) and `name` (e.g.
+   `shield.owl.red`). Do not overwrite another transition. Start
+   `technitium-sync.service` and verify **“waiting for its exact revision”**
+   before publishing. Until disarmed, normal reconciliations, including
+   migration-lease expiry processing, are suspended; do not arm and walk away.
+3. Publish through the normal owner. A different commit, wrong preimage,
+   non-serving scope or unrelated zone change stops the transition without
+   entering full sync. Native `records/update` changes just the named A
+   value, with no PTR or service-hint updates. The reconciler checks the native
+   record, the authoritative non-recursive UDP answer and all serving scopes
+   before advancing `last-sha`. It does not import a zone or force its SOA
+   serial to match the source. A repeat can confirm an update whose response
+   was lost; it cannot overwrite an unrelated third address.
+4. Verify the **client-facing** authoritative answer, the exact applied SHA,
+   all five enabled scope configurations, and timer health. Remove only the
+   matching authorization file when those checks pass and upstream is still
+   at the accepted revision. Run the normal sync on the unchanged revision
+   and verify it skips the full pass. On an unexpected revision do **not**
+   remove the guard just to clear the error: that can trigger the full pass.
+5. To undo an accepted DNS change use a new reviewed child that restores the
+   previous address with a **higher** serial. Arm for that commit before
+   publication and repeat the same checks. Host generation rollback and DNS
+   rollback are different operations.
+
+The [native fixture](../../nix/hosts/technitium/zone-transition.native-test.sh)
+runs the same 14.0.0 server binary in an unprivileged network namespace
+using only a disposable local repository, scope and credentials. It passed
+forward, inverse, no-change and dirty-checkout checks. The [lifecycle
+suite](../../nix/hosts/technitium/sync.test.sh) additionally checks write
+failure, invalid authoritative readback and extra-record refusal with no
+scope or settings writes.
+
+**Dec 1 deployment:** the host's own build matched the local pinned build;
+only `technitium-sync.service` differed among the effective systemd units.
+The host-only Ansible activation did not restart DNS (PID 300, zero restarts).
+All five scopes remained enabled and their settings and reservations matched
+the private preimage byte for byte. The live sync on `7f0c12e` skipped its
+full pass. Generation 11 and the previous Nix sources were retained for
+host rollback. The Shield DNS commit `749ab1423da1817b0b1d08ddaa17b68942d4df87`
+was prepared **locally**, not published or armed. Recheck the parent before use.
+
 ### Transition Safety
 
+- The installed reconciler requires `zones/owl.red.zone` and checks every declared
+  zone with `named-checkzone -i local` before disabling any scope intended to
+  serve. Use nonempty, regular, nonsymlink zone files up to 1 MiB; `$ORIGIN`
+  and `$TTL` are the supported directives. Five offline regressions (missing
+  primary, invalid address, malformed additional zone, unsupported directive,
+  symlink) preserved all five serving scopes and the previous revision.
+  This catches input errors, not later API failures.
+- Dec 1 Shield publication preflight: the current authoritative NS and all 57
+  declared A record sets agreed with the published revision. The SOA differed,
+  as the server can manage its serial. The staged source changes only Shield's
+  A record and the SOA serial. Shield still served `10.0.50.11`, not the staged
+  `10.0.20.100`. Queries for declared records do not enumerate live-only records
+  or establish that a full DNS/DHCP pass can run without interruption.
 - All five checked-in scopes are enabled, including guest 30. The live guest
   scope on November 30 returned router/NTP `10.0.30.1`, DNS `10.0.30.30`, and
   no generic or captive portal option field. This is management-plane readback,
@@ -153,9 +239,9 @@ intended records and inspect the live serial separately.
   addresses rather than requiring the retired disabled-guest state. The sync
   source rejects unreviewed guest option fields before any API operation, and
   validates the reservation manifest before quiescing scopes intended to
-  serve. Explicit disabled intent is still enforced. These guards passed the
-  pinned local Nix build and mock lifecycle tests; they are not installed on
-  CT200 merely by editing or publishing this repository.
+  serve. Explicit disabled intent is still enforced in normal mode. These
+  guards were activated through the host-only update above; editing or
+  publishing this repository alone would not have installed them.
 - Lifecycle is separate
   from `scopes/set`: disable/enable calls require a matching `/list` read-back.
   Missing or non-boolean intent is rejected, not treated as an activation default.

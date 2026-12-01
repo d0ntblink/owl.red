@@ -142,6 +142,14 @@ camera password merely to make these accounts match. Snapshot retrieval does
 not qualify PTZ, audio, every advertised switch or continuous recording.
 Canon's IPP sensors do not replace an actual printing test.
 
+The Shield setup target is its MAC-confirmed private reservation
+`10.0.20.100`; the former VLAN 50 reservation is retired. Changing the
+setup input does not migrate an existing HA integration. For Shield plans
+and setup, the runner checks the MAC, hostname and address against the
+confirmed private reservation before reading credentials. This checks source
+consistency, not device presence. Do not start a
+pairing flow, submit a PIN or delete an existing entry to verify the address.
+
 ### Ecobee Local HomeKit
 
 Ecobee uses HA's built-in **HomeKit Device** integration (`homekit_controller`),

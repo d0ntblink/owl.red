@@ -1,0 +1,11 @@
+defaultNamespace: software-inventory
+kustomize:
+  dir: .
+diff:
+  comparePatches:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: inventory-checkpoint
+      namespace: software-inventory
+      operations:
+        - {op: remove, path: /data}

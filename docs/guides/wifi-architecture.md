@@ -24,9 +24,43 @@ on 2026-10-27; leave it unchanged pending a specific need and controlled test.
 CSS326 port 22 now retains native management and carries tagged VLANs
 20/30/40/50; existing VLAN members and per-port native settings were preserved
 and read back. Private and guest service through the installed path are
-phone-confirmed. Exact link speed, Extend-mode performance, broader IoT
-integration checks and broader VLAN 50/guest cross-band isolation remain
-follow-ups.
+phone-confirmed.
+
+**Installed-path measurement, December 1 UTC:** the already-associated Windows
+client (`owl.red`, 5 GHz, channel 36) downloaded two 8 MiB responses from the
+internal LibreSpeed backend at **220.54 and 254.44 Mbps**. Two Ethernet
+controls on the branch that bypasses the AP measured **503.93 and 207.10 Mbps**.
+All four were single HTTPS requests, bound to the appropriate source address
+(`10.0.20.10` or `10.0.10.104`); the peer was `10.0.10.201`, TLS verified and
+the corresponding physical NIC's received-byte counter rose by at least the
+payload size. No route, radio, DIP or client profile was changed. This measures
+short-download throughput **with Extend enabled**, not the MokerLink port's
+negotiated line rate, the cost versus Extend disabled, sustained throughput,
+upload performance or coverage across rooms.
+
+**AP soak in progress:** a [finite monitor](../../ansible/playbooks/ap-soak.yml)
+on CP2 is scheduled for five-minute slots from **2026-12-01 05:50** to
+**2026-12-08 05:50 UTC**. The first slot recorded switch and AP ICMP replies
+and a TLS-verified GWN application readiness response. This is native wired
+management-path observation independent of WSL, not wireless client continuity
+through a controller outage. A missing slot is unknown, not healthy.
+Read the retained counts locally on CP2 with
+`python3 /usr/local/lib/owl-ap-soak/sample.py summary`. After the deadline,
+read the saved result with `python3 /usr/local/lib/owl-ap-soak/sample.py final`.
+The persistent timer includes the original deadline. Its first invocation
+at or after that time records one final result without probing or backfilling
+slots. If CP2 was offline, closing can happen later. The result reports
+coverage and failed checks separately: all 2,016 slots observed does not mean
+all checks passed. Before the deadline the final read exits nonzero; an
+absent result after the deadline is not a pass. The sampler update preserved
+the start marker and verified the installed code hash and timer settings.
+The service uses a
+dynamic user, no credentials or capabilities, and only the fixed switch, AP
+and controller ingress destinations. The date-limited timer and sampler do
+not extend an existing campaign on reinstall. To stop it without deleting
+evidence, run the same owning playbook with `--limit cp2_pve -e soak_phase=stop
+-e soak_allowed=true`. Qualify controller-outage recovery, VLAN 50/guest
+cross-band behavior, integrations and real client continuity separately.
 
 ### VLAN Audit And Port Cleanup
 
@@ -59,22 +93,44 @@ source-bound wired access to switch, IPMI and PDU management passed; injected-ta
 packet tests on the actual endpoint ports remain unperformed. No power action,
 global VLAN-table change or trunk change was made.
 
+Compute access ports **4 (CP2)**, **6 (CP3)** and **2 (worker1)** now have the same **Only
+Untagged / Optional / PVID 1** policy. Each host and its Talos guest had
+native-only networking, and the switch learned the expected host MAC on VID 1
+on the selected port before the write. CP2 passed a live apply, rollback to
+Any, reapply and no-change repeat; CP3 then passed apply and no-change repeat.
+Worker1 followed only after matching its native MAC rather than its stale
+port alias; its Talos API, guest portal HTTPS and no-change repeat passed.
+Independent readback across the transactions differed only in those three receive
+fields. The VLAN table, link configuration, recovery and hybrid trunks stayed
+unchanged. PVE quorum and all four Ready nodes with unchanged boot IDs passed
+after the writes. No over-the-wire tag-denial claim.
+
 The [bounded switch playbook](../../ansible/playbooks/swos-ap.yml) supports
 `ingress-plan`, `ingress-apply` and `ingress-rollback` using the same private
-recovery directory and runtime Bitwarden credential. These phases reconcile
-only the two endpoint policies in the
-[switch source](../../ansible/switch_configs/css326.yml), reject unrelated drift
-and verify each write before proceeding. Rollback restores the exact preimage,
+recovery directory and runtime Bitwarden credential. Without `wifi_compute_port`
+they reconcile only IPMI/PDU. Set `wifi_compute_port` to `2`, `4` or `6` to reconcile
+one compute port; a mismatched native MAC or tagged membership refuses the
+forward change. Each transaction has its own recovery directory, with full
+native backup and selected-port preimage. This batch used
+`~/.local/state/owl-red/wifi-switch-compute-4-60onhbin/`,
+`~/.local/state/owl-red/wifi-switch-compute-6-fnuwsrhc/` and
+`~/.local/state/owl-red/wifi-switch-compute-2-6w3a9ouj/`.
+Restore **2, then 6, then 4** if undoing this batch; use `ingress-rollback` with
+the same port and directory. Its
+credential must remain in the child environment. The phases reject unrelated
+drift and verify each write before proceeding. Rollback restores the exact preimage,
 including a partially applied two-port operation. Undo later switch transactions
 before using an older preimage; never force a stale restore. These phases do not
-enable Strict or replace a broader ingress-hardening plan.
+enable Strict. The separate `native-plan` phase only compares the candidate
+native VLAN 1 membership to current switch state; it has no apply operation.
 
-CP1 port **2** no longer belongs to VLAN 20. The hypervisor, Talos VM and running
-container were checked for host- and guest-managed VLAN interfaces; no VLAN 20
-consumer was present. Removing only that membership retained native host/guest
-reachability and private Wi-Fi DNS/gateway access. Client VLANs 20/30/40/50 now
-have members **22/24/25**. Port 2 still uses Optional/Any/PVID 1; removing an
-egress membership alone is not Strict ingress filtering.
+Port **2**, historically labelled CP1, no longer belongs to VLAN 20. Removing
+only that membership retained native host/guest reachability and private Wi-Fi
+DNS/gateway access. A subsequent [source-MAC and recovery check](vlan-client-migration.md#switch-recovery-with-existing-cabling)
+found **worker1 on 2 and CP1 on 8**. Never reuse that old port-2 CP1 pilot.
+Client VLANs 20/30/40/50 now
+have members **22/24/25**. Port 2 now also rejects tagged ingress by configured
+receive policy; neither this nor removal of an egress membership is Strict mode.
 
 **Functional trunks are not complete ingress isolation.** Other enabled ports
 still use Optional/Any/PVID 1. Optional mode does not reject unknown VLANs,

@@ -1,0 +1,31 @@
+groups:
+  - name: owl-client-paths
+    interval: 30s
+    rules:
+      - record: owl:gatus_client_path:expected
+        expr: |
+          label_replace(vector(1), "key", "client-paths_homepage", "", "")
+          or label_replace(vector(1), "key", "client-paths_guest-portal", "", "")
+      - alert: OwlGatusScrapeUnavailable
+        expr: (max(up{job="gatus"}) or vector(0)) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Gatus metrics unavailable; client path state is unknown"}
+      - alert: OwlClientCheckNotReporting
+        expr: |
+          (owl:gatus_client_path:expected unless on(key)
+            ((sum by(key) (increase(gatus_results_total{job="gatus"}[5m])) > 0)
+             and on(key) gatus_results_endpoint_success{job="gatus"}))
+          and on() (max(up{job="gatus"}) == 1)
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Gatus has no fresh result for {{ $labels.key }}"}
+      - alert: OwlClientPathFailing
+        expr: |
+          (max by(key) (gatus_results_endpoint_success{job="gatus"}) == 0)
+          and on(key) owl:gatus_client_path:expected
+          and on(key) (sum by(key) (increase(gatus_results_total{job="gatus",success="false"}[2m])) > 0)
+          and on() (max(up{job="gatus"}) == 1)
+        for: 3m
+        labels: {severity: critical}
+        annotations: {summary: "Fresh Gatus checks repeatedly fail for {{ $labels.key }}"}

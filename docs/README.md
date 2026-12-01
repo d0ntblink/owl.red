@@ -43,7 +43,7 @@ retired implementations. They are not instructions to replay migrations.
 - [Glance dashboard](../gitops/dashboards/README.md): service shortcuts, native
   YAML RSS subscriptions, Catppuccin themes and Fleet-managed updates.
 - [Software inventory](guides/software-inventory.md): read-only version/image
-  collection, cached SBOMs and inputs for a future personal vulnerability feed.
+  collection, cached SBOMs and the private, vendor-corroborated Atom review feed.
 - [Metrics, alerts and general logs](guides/observability.md): measured baseline,
   permissions, capacity and rollout gates. [Internal SSO](../gitops/traefik/README.md#internal-sso-evaluation-not-deployed)
   covers native clients, Cloudflare Access and administrator recovery.

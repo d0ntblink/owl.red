@@ -95,6 +95,28 @@ is not evidence of an Access policy. Leave the existing Plex exception in
    No login, enrollment, recovery drill or edge-policy verification was
    performed for this evaluation; federation remains gated on that evidence.
 
+**Isolated recovery result (December 1 UTC):** the [Grafana OSS 13.3.2
+fixture](../../monitoring/grafana-recovery.test.py) used the complete signed
+distribution with an empty SQLite database, fresh random local credentials,
+anonymous access off and Generic OAuth enabled. The OAuth route redirected
+to the configured but deliberately unreachable IdP. In a separate fresh
+session local login succeeded and the protected API confirmed local admin;
+the native API authenticated independently and anonymous requests returned
+401 before and after. No production route, account, token or workload was
+created, and no outbound interface existed. This qualifies **Grafana's
+local recovery path**, not a working authentik federation, a human passkey,
+Cloudflare Access or restoration of the authentik database.
+
+Repeat with the complete `/usr/share/grafana` tree from the signed Grafana
+APT repository (`grafana` 13.3.2 amd64, `.deb` SHA-256
+`ab62d8122404cc7510778d4f1c8cd7e8414b95f781a7a3d13f89f07ebb9382a6`).
+The binary alone is insufficient. Verify the signed package index before
+extraction; do not install or start a system service for this drill:
+
+```bash
+unshare -Urn sh -eu -c 'ip link set lo up; exec python3 monitoring/grafana-recovery.test.py "$1"' fixture /path/to/usr/share/grafana
+```
+
 ## Change And Verify
 
 Chart 42.3.0 uses `log.level`, replacing the older `logs.general.level` key.

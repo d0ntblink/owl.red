@@ -114,10 +114,13 @@ The initializer refuses unknown existing state and vendor-version changes.
 Same-version managed binary-path rebinding preserves configuration/data. Do not
 remove its ownership marker to force an upgrade or rerun initialization.
 
-Frontend certificates renew through cert-manager. The generated backend leaf/CA
-is independent: renew it before expiry and update the public trust anchor,
-runtime CA input and ingress Secret together. No automatic backend certificate
-rotation job is configured.
+Frontend certificates renew through cert-manager. The independent backend
+leaf verified directly against its IP SAN `10.0.10.32` on Dec 1 and expires
+**2027-10-28 01:47:44 UTC**. The committed CA expires **2126-10-04**; its
+lifetime does not extend the leaf. Renewal under the same CA does not require
+changing the trust anchor. If the CA itself changes, coordinate the runtime
+CA input, ingress trust Secret and backend signer; do not remove the old
+anchor before recovery is qualified. No automatic backend renewal is configured.
 
 On November 30 the controller answered the application readiness request, and
 the direct backend passed CA and IP verification. Fleet was reading `209d62e`;
@@ -138,3 +141,31 @@ resource ownership before asking Fleet to adopt the route. Recheck bundle
 readiness, application JSON and TLS after adoption. Removing the Fleet path
 can prune live objects; retain their recovery manifests and the public trust
 anchor before any handoff. A working browser URL does not prove Fleet ownership.
+
+**Adoption verified November 30.** Fleet and Technitium had already consumed
+`7f0c12e`, which includes the public CA. From an archive of that revision, all
+seven resources matched the effective live configuration. The running GitRepo
+contained the other 28 declared paths in a different order. The handoff
+appended only the GWN path, preserving their order and `forceSyncGeneration`.
+The only SSA conflict was ownership of `.spec.paths` by `kubectl-patch`; a
+resource-version-guarded apply under `fleetagent` transferred that field after
+server dry-run verified the exact diff. No new Git push or direct application
+deployment was required.
+
+Both Bundle and BundleDeployment were Ready (applied deployment ID matched);
+Helm reported revision 1 deployed in `infra-services`. The application JSON
+returned `retCode: 0`; direct backend CA and IP verification passed. The two
+existing non-ready bundles (Kometa and qBittorrent) are unrelated. Pre-adoption
+objects and the public render were retained privately under
+`~/.local/state/owl-red/gwn-fleet-adopt-t2rbtwqq/`. Do not remove the GitRepo
+path as a diagnostic: Fleet can prune the working frontend. Controller-native
+backup/restore and backend renewal are still separate work.
+
+Dec 1 recovery preflight identified vendor `xtraBackup.sh` / `xtraRestore.sh`
+in the deployed tree. The pair contains `eval` and recursive removal operations;
+do **not** execute them as an unattended production qualification. CT201 had
+15 GiB free and reported zero systemd restarts, neither of which qualifies
+application-consistent backup or restore. Use a vendor-supported, reviewed
+backup/export and a separate isolated restore target. Do not substitute a
+live database-directory copy, replace keys or deliberately stop the only
+controller in order to call this gate complete.

@@ -1,7 +1,7 @@
 $ORIGIN owl.red.
 $TTL 300
 @ IN SOA ns1.owl.red. hostmaster.owl.red. (
-  2026110203 ; serial (update on every record change)
+  2026120101 ; serial (update on every record change)
   3600       ; refresh
   600        ; retry
   1209600    ; expire
@@ -63,6 +63,6 @@ bambu           IN A 10.0.40.11
 ecobee          IN A 10.0.50.10
 w1ngz           IN A 10.0.20.10
 paranoid-android IN A 10.0.20.11
-shield          IN A 10.0.50.11
+shield          IN A 10.0.20.100
 wuuk-ptz-foyer   IN A 10.0.40.12
 wuuk-ptz-office  IN A 10.0.40.13

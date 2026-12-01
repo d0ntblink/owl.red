@@ -29,6 +29,43 @@ timed out for both the VyOS transit address `172.31.30.1` and `10.0.10.1`.
 Keep advertising the guest-local server `10.0.30.1`. Do not replace its working
 upstream, expose the management subnet to guests, or rerun gateway preparation
 until an explicitly scoped gateway-to-router NTP path is qualified.
+VyOS confirmed that its route to `.2` uses `eth3`, UDP 123 is bound, the
+router input policy defaults to drop, and native `chronyc accheck 172.31.30.2`
+returns **209 Access denied**. A listener alone does not grant VM 104 access.
+Do not grant NTP to the guest subnet as a substitute for the one transit host.
+
+### Guest-facing NTP acceptance
+
+The guest's advertised server and the gateway's own upstream are **different
+paths**. On November 30, CT200 received correlated NTP server replies on four
+VLANs but `10.0.30.30 → 10.0.30.1:123/UDP` returned connection refused.
+Chrony was synchronized, bound to UDP 123 and allowed the source. The later
+`owl_portal_guard` input chain already allowed guest-local NTP, but openNDS's
+earlier `ndsRTR` chain rejected it. Changing DHCP or the clock pool would not
+have fixed this fault.
+
+The [bounded Ansible play](../../../ansible/playbooks/guest-local-ntp.yml)
+inserts one IPv4 destination/UDP-port rule **before** the existing final
+reject and saves `list users_to_router 'allow udp port 123 to 10.0.30.1'` in
+the authoritative `/etc/config/opennds`. The guest-interface jump, source
+guard, forwarding chain, consent policy and upstream router remain unchanged.
+The [base gateway play](../../../ansible/playbooks/guest-portal-gateway.yml)
+declares the same persistent setting. Do not replay that base play on the
+serving gateway.
+
+From `ansible/`, use `../.venv/bin/ansible-playbook playbooks/guest-local-ntp.yml
+--limit guest_portal_stage --check` for the kernel syntax/preflight check. The
+qualified transaction uses `-e guest_ntp_allowed=true -e guest_ntp_phase=apply`
+or `rollback` without `--check`. Keep the original file and native chain
+private under `~/.local/state/owl-red/guest-local-ntp/`. The play refuses a
+different configuration preimage or conflicting NTP rule. Requalify future
+drift; do not overwrite a new FAS credential with an old configuration.
+
+Live rollback restored the original configuration and **only VLAN 30 failed**
+the same probe. Reapply restored a synchronized stratum-4 response, a repeat
+made zero changes, and openNDS kept the same process ID. Native startup
+regeneration was not tested by restarting the serving portal. The check was
+from the real guest VLAN, not a radio/phone test.
 - `silence of the lans` is enabled on 2.4 GHz only, isolated on VLAN 30.
 - The bridge-only AP was rolled back from 25.12.6 to 25.12.2 after unexpected restarts. Restarts and private-client connectivity remain unresolved; private 5 GHz retains channel 36. See the [Wi-Fi implementation guide](../../../docs/guides/wifi-architecture.md) for the incident and all SSIDs, components and rules.
 - Private Wi-Fi remains on 5 GHz. The owner approved disabling its 2.4 GHz BSS to keep radio0 at three BSSes: guest, local IoT and cloud IoT.
@@ -141,6 +178,30 @@ The owner confirmed a real guest-browser login after the referrer-policy fix.
 Broader handset compatibility and an RF/coverage walk remain onsite checks; no
 workstation Wi-Fi association was changed to claim those tests. DHCP option 114
 is not advertised without a truthful, client-specific CAPPORT endpoint.
+
+### December 1 guest gateway incident and recovery
+
+At approximately **06:02 UTC**, during a bounded native captive-status
+qualification from a disposable guest, the response was unusable and
+openNDS **aborted**. Systemd recorded one automatic restart. This is a
+failed acceptance, not proof of an RFC-compliant endpoint. Existing guest
+sessions may have been interrupted; the impact on individual clients is
+unknown. Do not retry the failing trial on production. DHCP option 114
+remains absent. Keep private diagnostics on the gateway; qualify a
+vendor-supported fix on an isolated, restorable target before reconsidering
+the feature. The normal FAS browser endpoint is not a substitute for it.
+
+The regular gateway recovered without a configuration change or manual
+restart. Fresh lease, normal browser handoff/HTTPS consent, native grant,
+internet use and revocation passed; after revocation the fixture client
+lost egress again. The fixture found that the root Authmon post-clear
+syslog record can lack a `_SYSTEMD_UNIT` field; it now verifies the exact
+post-start marker, its named producer and running openNDS cgroup instead of
+weakening or skipping that gate. The source-[restricted Shield discovery](../../../docs/guides/guest-wifi-troubleshooting.md#firewall-ordering-and-persistence)
+and guest NTP also passed **after** native regeneration. One native NTP
+rule and both destination-specific mDNS rules were present, with the final
+reject and default-deny forwarding guard retained. These results establish
+recovery of the ordinary path, not an outage-free trial or CAPPORT readiness.
 
 ## Recovery And Lifecycle Caveats
 

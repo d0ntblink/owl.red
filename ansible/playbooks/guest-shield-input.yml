@@ -1,0 +1,137 @@
+---
+- name: Repair only the native guest Shield discovery input on VM 104
+  hosts: guest_portal_stage
+  become: true
+  gather_facts: false
+  vars:
+    shield_input_phase: plan
+    recovery: "{{ lookup('env','HOME') }}/.local/state/owl-red/guest-shield-input"
+    config_path: /etc/config/opennds
+    shield_block: |
+      # BEGIN OWL-SHIELD-NATIVE-MDNS
+        list users_to_router 'allow udp port 5353 to 10.0.30.1'
+        list users_to_router 'allow udp port 5353 to 224.0.0.251'
+      # END OWL-SHIELD-NATIVE-MDNS
+  tasks:
+    - name: Require exact VM and explicit write scope
+      ansible.builtin.assert:
+        that:
+          - vm_id | int == 104 and ansible_host == '127.0.0.1' and ansible_port | int == 22104
+          - shield_input_phase in ['plan','repair','rollback']
+          - shield_input_phase == 'plan' or (shield_input_allowed | default(false) | bool and not ansible_check_mode)
+
+    - name: Verify native owner and the single non-reflecting static publisher
+      ansible.builtin.shell: |
+        set -eu
+        test "$(dpkg-query -W -f='${Version}' opennds)" = '10.3.1+dfsg-1'
+        test "$(cat /sys/class/net/portal-transit/address)" = '02:6f:77:31:01:04'
+        test "$(find /etc/avahi/services -name '*.service' -printf '%f\n')" = 'shield.service'
+        cd /etc/avahi
+        sha256sum --check --status <<'SUMS'
+        b57b8c9a980f21f44ac15169914233b923766b45971dc46b1871731fe4695ab0  services/shield.service
+        27fd9599a251c20b8485e0a6f06ae6a57d3bb57b58b279f84d5f588b8e45cfc3  hosts
+        9cbde026210ec9e7eade1bd3ccebfb893363fbf23924454792c07aec935d8eef  avahi-daemon.conf
+        SUMS
+        systemctl is-active --quiet avahi-daemon
+        systemctl is-active --quiet opennds
+        nft list chain ip nds_filter ndsINP | grep -Eq 'iifname "br-guest".*jump ndsRTR'
+        test "$(grep -c '^config ' /etc/config/opennds)" = 1
+        test ! -L /etc/config/opennds
+        test "$(stat -c '%u:%a:%F' /etc/config/opennds)" = '0:600:regular file'
+        grep -Fxq "  option gatewayinterface 'br-guest'" /etc/config/opennds
+        systemctl show opennds -p MainPID --value
+      changed_when: false
+      check_mode: false
+      register: daemon
+
+    - name: Validate narrow native rule insertion and downstream guard
+      ansible.builtin.script: ../files/guest-casting/shield-input.py plan
+      args: {executable: /usr/bin/python3}
+      register: plan
+      changed_when: false
+      check_mode: false
+      when: shield_input_phase != 'rollback'
+
+    - name: Keep a private off-host original and guard the exact edit
+      when: shield_input_phase != 'plan'
+      block:
+        - name: Prepare private recovery directory
+          ansible.builtin.file:
+            path: "{{ recovery }}"
+            mode: "0700"
+            state: directory
+          delegate_to: localhost
+          become: false
+        - name: Identify the retained original
+          ansible.builtin.stat: {path: "{{ recovery }}/before.conf"}
+          register: saved
+          delegate_to: localhost
+          become: false
+        - name: Read current UCI file privately
+          ansible.builtin.slurp: {src: "{{ config_path }}"}
+          register: current
+          no_log: true
+        - name: Refuse unsafe existing recovery input
+          ansible.builtin.assert:
+            that:
+              - saved.stat.isreg and not saved.stat.islnk and saved.stat.mode == '0600'
+          when: saved.stat.exists
+        - name: Refuse to adopt an unrelated existing declaration
+          ansible.builtin.assert:
+            that:
+              - shield_input_phase == 'repair' and plan.stdout | trim == 'planned'
+              - "'5353' not in (current.content | b64decode)"
+              - (current.content | b64decode).endswith('\n')
+          when: not saved.stat.exists
+          no_log: true
+        - name: Save untouched input chain
+          ansible.builtin.command: nft -ja list chain ip nds_filter ndsRTR
+          changed_when: false
+          register: native
+          when: not saved.stat.exists
+        - name: Save the chain and credential-bearing UCI preimage off-host
+          ansible.builtin.copy:
+            content: "{{ item.data }}"
+            dest: "{{ recovery }}/{{ item.name }}"
+            mode: "0600"
+            force: false
+          loop:
+            - {name: before-chain.json, data: "{{ native.stdout | default('') }}"}
+            - {name: before.conf, data: "{{ current.content | b64decode }}"}
+          delegate_to: localhost
+          become: false
+          no_log: true
+          when: not saved.stat.exists
+        - name: Require expected persistent state before a repair or inverse
+          vars:
+            original: "{{ lookup('file', recovery + '/before.conf', rstrip=false) }}"
+          ansible.builtin.assert:
+            that:
+              - (current.content | b64decode) in [original, original + shield_block]
+              - "'5353' not in original"
+          no_log: true
+        - name: Reconcile only the two destination-specific UCI list entries
+          ansible.builtin.blockinfile:
+            path: "{{ config_path }}"
+            marker: "# {mark} OWL-SHIELD-NATIVE-MDNS"
+            block: "{{ shield_block.splitlines()[1:3] | join('\n') }}"
+            state: "{{ 'absent' if shield_input_phase == 'rollback' else 'present' }}"
+            mode: "0600"
+          no_log: true
+        - name: Verify exact file before changing native input
+          vars:
+            original: "{{ lookup('file', recovery + '/before.conf', rstrip=false) }}"
+          ansible.builtin.stat: {path: "{{ config_path }}", checksum_algorithm: sha256}
+          register: final
+          failed_when: final.stat.checksum != ((original if shield_input_phase == 'rollback' else original + shield_block) | hash('sha256'))
+          no_log: true
+        - name: Reconcile only the approved native input rule
+          ansible.builtin.script: "../files/guest-casting/shield-input.py {{ shield_input_phase }}"
+          args: {executable: /usr/bin/python3}
+          register: result
+          changed_when: result.stdout | trim == 'changed'
+        - name: Confirm no serving portal restart
+          ansible.builtin.command: systemctl show opennds -p MainPID --value
+          register: after
+          failed_when: after.stdout | trim != daemon.stdout | trim
+          changed_when: false

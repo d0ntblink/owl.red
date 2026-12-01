@@ -4,49 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { digestReference, groupImages, kubernetesInventory } from '../gitops/software-inventory/kube-projection.mjs';
+export { groupImages, imageReference, kubernetesInventory } from '../gitops/software-inventory/kube-projection.mjs';
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const stateDirectory = path.join(os.homedir(), '.local/state/owl-red/software-inventory');
-const digestReference = /^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[a-f0-9]{64}$/;
 const syftVersion = '1.56.0';
 const syftBinary = path.join(os.homedir(), `.local/share/owl-red/tools/syft/${syftVersion}/syft`);
-
-export function imageReference(observed, declared = '') {
-    const actual = String(observed ?? '').replace(/^(docker-pullable|docker|containerd):\/\//, '');
-    if (digestReference.test(actual)) return actual;
-    if (/^sha256:[a-f0-9]{64}$/.test(actual) && digestReference.test(declared) && declared.endsWith(`@${actual}`)) return declared;
-    return null;
-}
-
-export function kubernetesInventory(pods, nodes) {
-    const deployments = [];
-    for (const pod of pods.items ?? []) {
-        const specification = [...(pod.spec?.containers ?? []), ...(pod.spec?.initContainers ?? []), ...(pod.spec?.ephemeralContainers ?? [])];
-        const statuses = [...(pod.status?.containerStatuses ?? []), ...(pod.status?.initContainerStatuses ?? []), ...(pod.status?.ephemeralContainerStatuses ?? [])];
-        for (const container of statuses.filter(item => item.state?.running)) {
-            const declared = specification.find(item => item.name === container.name)?.image ?? '';
-            deployments.push({
-                assetId: `kubernetes:${pod.metadata.namespace}:${pod.metadata.name}:${container.name}`,
-                kind: 'container', runtime: 'kubernetes', namespace: pod.metadata.namespace,
-                workload: pod.metadata.name, container: container.name, node: pod.spec.nodeName,
-                declaredImage: declared, runtimeImageId: container.imageID,
-                scanReference: imageReference(container.imageID, declared),
-                evidence: 'running-container-status',
-            });
-        }
-    }
-    const platforms = (nodes.items ?? []).map(node => {
-        const info = node.status?.nodeInfo ?? {};
-        return {
-            assetId: `kubernetes-node:${node.metadata.name}`, kind: 'platform',
-            name: node.metadata.name, os: info.osImage, kernel: info.kernelVersion,
-            kubernetes: info.kubeletVersion, containerRuntime: info.containerRuntimeVersion,
-            architecture: info.architecture, evidence: 'kubernetes-node-status',
-            cpe: null, identityStatus: 'not-mapped',
-        };
-    });
-    return { deployments, platforms };
-}
 
 export function dockerInventory(snapshot) {
     return snapshot.containers.map(container => ({
@@ -56,17 +20,6 @@ export function dockerInventory(snapshot) {
         scanReference: container.repoDigests.find(reference => digestReference.test(reference)) ?? null,
         evidence: 'running-container-image-inspection',
     }));
-}
-
-export function groupImages(deployments) {
-    const images = new Map();
-    for (const deployment of deployments) {
-        if (!deployment.scanReference) continue;
-        const identity = deployment.scanReference.split('@')[1];
-        if (!images.has(identity)) images.set(identity, { digest: identity, reference: deployment.scanReference, assetIds: [] });
-        images.get(identity).assetIds.push(deployment.assetId);
-    }
-    return [...images.values()].sort((left, right) => left.digest.localeCompare(right.digest));
 }
 
 export function sbomComponents(bom) {
@@ -83,10 +36,18 @@ export function sbomComponents(bom) {
 }
 
 export function proxmoxVersions(output) {
-    return output.split('\n').flatMap(line => {
-        const match = line.match(/^([A-Za-z0-9+.-]+):\s+(\S+)/);
-        return match ? [{ name: match[1], version: match[2] }] : [];
-    });
+    const installed = new Map();
+    for (const line of output.split('\n')) {
+        const match = line.match(/^([A-Za-z0-9+.-]+):\s+(.+)$/);
+        if (!match) continue;
+        const [, name, status] = match;
+        if (/^(residual config|not correctly installed)(?:$| \()/.test(status)) continue;
+        const version = /^([0-9][A-Za-z0-9.:+~-]*)(?:$| \(running (?:version|kernel): [^()]+\)$)/.exec(status)?.[1];
+        assert(version, 'Unrecognized native Proxmox package status.');
+        assert(!installed.has(name) || installed.get(name) === version, 'Conflicting installed Proxmox package versions.');
+        installed.set(name, version);
+    }
+    return Array.from(installed, ([name, version]) => ({ name, version }));
 }
 
 function execute(command, args, input) {
@@ -117,7 +78,8 @@ print(json.dumps(targets))`;
         path.join(repository, 'ansible/inventory/hosts.yml')]));
     return Object.entries(targets).map(([name, address]) => {
         assert(/^10\.0\.10\.\d{1,3}$/.test(address), 'Unexpected Proxmox inventory address.');
-        const packages = proxmoxVersions(execute('ssh', sshArguments(address, 'pveversion --verbose')));
+        const packages = proxmoxVersions(execute('ssh', sshArguments(address,
+            '/usr/bin/setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs /usr/bin/pveversion --verbose')));
         assert(packages.some(component => component.name === 'pve-manager'), 'Proxmox version response missing.');
         return { assetId: `proxmox:${name}`, kind: 'platform', name, os: 'Proxmox VE', packages,
             evidence: 'native-pveversion', cpe: null, identityStatus: 'not-mapped' };

@@ -55,7 +55,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-      - run: node --test scripts/software-inventory.test.mjs scripts/software-inventory-status.test.mjs
+      - run: node --test scripts/software-inventory.test.mjs scripts/software-inventory-status.test.mjs scripts/inventory-checkpoint.test.mjs
+      - run: python3 scripts/inventory-advisories.test.py
+      - run: python3 scripts/inventory-vendor-feed.test.py
 
   technitium-sync:
     name: Technitium DHCP lifecycle guard
@@ -65,12 +67,60 @@ jobs:
       - name: Check sync script syntax
         run: bash -n nix/hosts/technitium/sync.sh nix/hosts/technitium/sync.test.sh
       - name: Exercise offline DHCP lifecycle reconciliation
-        run: bash nix/hosts/technitium/sync.test.sh
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends bind9-utils
+          bash nix/hosts/technitium/sync.test.sh
+      - name: Verify advertised NTP paths and guest input-rule ownership (offline)
+        run: |
+          python3 scripts/vlan-ntp-check.test.py
+          python3 scripts/opennds-local-ntp.test.py
+          python3 scripts/shield-input.test.py
+          python3 scripts/guest-authmon-readiness.test.py
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
       - name: Exercise offline packet-capture coordination
         run: node --test scripts/capture-dhcp-authority.test.mjs
+      - name: Verify the Shield setup target against declared DHCP identity
+        run: node --test scripts/ha-shield-target.test.mjs
+
+  swos-access:
+    name: SwOS access and recovery guards (offline)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install 'ansible-core==2.20.5' 'mikrotik-swos==1.3.2' 'requests==2.34.2' 'PyYAML==6.0.3'
+      - run: python -m unittest discover -s ansible/tests -p test_swos_ap.py
+
+  gatus-rules:
+    name: Gatus alert semantics (offline fixtures)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check privacy-preserving journal and feed projections
+        run: |
+          python3 monitoring/journal-volume.test.py
+          python3 monitoring/app-log-volume.test.py
+          python3 monitoring/firewall-query.test.py
+          python3 monitoring/suricata-events.test.py
+          python3 monitoring/reputation-preview.test.py
+          python3 monitoring/ap-soak.test.py
+          python3 monitoring/gatus-budget.test.py
+      - name: Extract the rule tester without installing or starting a metrics server
+        run: |
+          cd "$RUNNER_TEMP"
+          sudo apt-get -qq update
+          apt-get download prometheus
+          dpkg-deb --fsys-tarfile ./prometheus_*.deb | tar -xf - ./usr/bin/promtool
+      - working-directory: monitoring
+        run: |
+          "$RUNNER_TEMP/usr/bin/promtool" check rules gatus.rules.yml
+          "$RUNNER_TEMP/usr/bin/promtool" test rules gatus.rules.test.yml
+          "$RUNNER_TEMP/usr/bin/promtool" check config gatus-budget.yml
 
   vyos-config:
     name: VyOS renderer (Python ${{ matrix.python }}, Ansible ${{ matrix.ansible }})

@@ -16,6 +16,7 @@
           - ansible_connection == 'local'
           - ansible_host == '10.0.10.2'
           - vlan20_members == [2, 25]
+          - (ports | selectattr('port', 'equalto', 2) | first).assigned_to == 'cp1.pve.owl.red'
           - (vlans | selectattr('vlan_id', 'equalto', 20) | first).learning is sameas true
           - vlan20_phase in ['prepare', 'apply', 'rollback']
 

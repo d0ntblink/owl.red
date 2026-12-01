@@ -24,20 +24,6 @@
       register: shield_rollback_guard
       changed_when: false
 
-    - name: Read only the native local-input table for the bootstrap rule
-      ansible.builtin.command:
-        argv: [nft, -j, list, table, ip, nds_filter]
-      register: shield_native_rollback_guard
-      changed_when: false
-
-    - name: Select the owned native local-input bootstrap rule
-      ansible.builtin.set_fact:
-        shield_native_rollback_rules: >-
-          {{ (shield_native_rollback_guard.stdout | from_json).nftables
-             | selectattr('rule', 'defined') | map(attribute='rule')
-             | selectattr('comment', 'defined')
-             | selectattr('comment', 'equalto', 'owl-shield-nds-input') | list }}
-
     - name: Select only the three owned trial rules
       ansible.builtin.set_fact:
         shield_rollback_rules: >-
@@ -52,8 +38,12 @@
         that:
           - shield_rollback_rules | length == 3
           - shield_rollback_rules | map(attribute='chain') | difference(['input', 'forward']) | length == 0
-          - shield_native_rollback_rules | length == 1
-          - shield_native_rollback_rules[0].chain == 'ndsRTR'
+
+    - name: Remove only the exact bootstrap or regenerated native mDNS rules
+      ansible.builtin.script: ../files/guest-casting/shield-input.py rollback
+      args: {executable: /usr/bin/python3}
+      register: native_removal
+      changed_when: native_removal.stdout | trim == 'changed'
 
     - name: Atomically remove only the identified trial rules
       ansible.builtin.command:
@@ -62,11 +52,10 @@
           {% for rule in shield_rollback_rules %}
           delete rule inet owl_portal_guard {{ rule.chain }} handle {{ rule.handle }}
           {% endfor %}
-          delete rule ip nds_filter ndsRTR handle {{ shield_native_rollback_rules[0].handle }}
 
     - name: Remove only the owned native local-port configuration addition
       ansible.builtin.blockinfile:
-        path: /etc/opennds/opennds.conf
+        path: /etc/config/opennds
         marker: '# {mark} OWL-SHIELD-NATIVE-MDNS'
         state: absent
       no_log: true

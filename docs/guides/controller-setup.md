@@ -77,6 +77,38 @@ For read-only software/version inventory and cached image SBOMs, use the
 [software inventory guide](software-inventory.md). It documents Node, PyYAML,
 kubectl/OpenSSH, pinned Syft, private storage and the WSL user-timer limitations.
 Check report freshness without scanning using `node scripts/software-inventory-status.mjs`.
+The [private advisory feed](software-inventory.md#private-personal-vulnerability-feed)
+requires pinned Grype, Python 3.11+, `/usr/bin/dpkg` for Debian version
+ordering, util-linux and an unprivileged user
+namespace. The separate daily user timer downloads public advisory data only;
+SBOM matching runs without networking. [Loki](observability.md#measurements-obtained-after-the-initial-review),
+[Grafana](../../gitops/traefik/README.md#internal-sso-evaluation-not-deployed)
+and [CrowdSec](../../vyos/README.md#endpoint-and-deeper-sensor-placement)
+qualification uses matching verified Linux/amd64 binaries and loopback-only
+network namespaces, not controller services or a production installation.
+The [Alertmanager webhook receipt fixture](observability.md#what-should-wake-the-operator)
+uses the same isolated namespace model. For the [AP soak](wifi-architecture.md#current-access-point),
+the existing CP2 management path suffices: native systemd, Python with SQLite,
+unprivileged `ping` and CA-validating `curl`. No vault item, switch write,
+radio change or WSL listener is needed.
+The [staged Gatus rules](../../monitoring/gatus.rules.yml) and their native
+tests use `promtool`. Ubuntu's `2.45.3+ds-2ubuntu0.3` binary passed both
+`check rules` and `test rules`; running it offline does not require installing
+or starting a Prometheus service. Re-run these tests on the selected rollout
+version. Proxmox collection now also requires host `setpriv` from util-linux.
+The [finite Gatus budget pilot](observability.md#seven-day-gatus-budget-measurement-active)
+uses the `prometheus` **2.53.3+ds1-2** amd64 Debian archive, SHA-256
+`58c3e6a86c56cb3bfd71032fa48d65945d526441a212f5815dfe5ed9cb787ecc`.
+Check against the signed APT index. Extract just `usr/bin/prometheus` and
+pass its absolute path as `budget_binary` to the CP2 playbook; the playbook
+checks the executable hash and does not install a distribution service.
+Use the matching separate Debian `promtool` package to check the scrape
+configuration. CP2 needs systemd/cgroup v2, Python 3.11+, SQLite and its
+already installed Python `bcrypt` module.
+The [scrape CA rollover trial](../../monitoring/scrape-ca-rollover.test.py)
+uses the native `prometheus` binary from the same Ubuntu package, OpenSSL and
+Python 3.11+ in an unprivileged loopback-only namespace. Extract the binary;
+do not install a host service for the trial.
 For [live Suricata loader counts](../../vyos/README.md#passive-ids-check-the-running-rule-engine),
 use the existing pinned SSH route and jq; no router agent or dashboard credential is required.
 The [offline alert test](../../vyos/README.md#offline-alert-acceptance) uses
@@ -84,12 +116,22 @@ Linux/amd64, the existing signature-verified ISO, `pycdlib` (tested at 1.14.0
 in the project venv), `unsquashfs`, `jq`, `ip`, coreutils, `unshare` and
 `prlimit`. User and network namespaces must be available to the unprivileged
 controller account. Do not substitute root or host networking when they are not.
+The optional `--reload` trial also uses the project venv's PyYAML and the
+ISO's own `suricatasc` client. The [live event summary](../../monitoring/suricata-events.py)
+requires only Python 3, `timeout` and read access to the sensor host's journal;
+it requires neither packet capture nor control-socket access.
 
 The [Proxmox time-source play](proxmox-node-upgrades.md#change-only-the-proxmox-clock-source)
 uses the existing Ansible venv, host keys, chrony and PVE quorum tools. For
 [Talos time](proxmox-terraform.md#talos-time-source), use the matching 1.8.1
 client, not the newer controller default; keep local config, trial preimages
 and inverse files owner-only.
+
+The [VLAN time check](../../gitops/technitium/README.md) streams a standard-library
+Python 3 helper through the pinned edge-host SSH route to CT200, using its
+existing `setpriv` to run unprivileged. The [guest-local repair](../../terraform/proxmox/guest-portal/README.md#guest-facing-ntp-acceptance)
+uses the existing Ansible venv, pinned VM 104 route, nftables and chrony; no
+new management service, NTP package, token or device agent is needed.
 
 ## VyOS Image And Offline Preparation
 
@@ -405,9 +447,10 @@ then `apply`, and `wifi_recovery_directory` set to that private directory.
 Supply `SWOS_PASSWORD` only in the child environment and use the venv Python
 interpreter. Its complete preimage supports `rollback`; only VLAN-20 port 24
 was added for the first stage. The accepted IoT batch additionally retains
-port 24 on VLANs 40/50, preserving native/operator and guest settings. Phase
-`test` temporarily adds cp1 port 2 to those IoT rows while retaining port 24;
-phase `apply` removes only that temporary probe membership after acceptance.
+port 24 on VLANs 40/50, preserving native/operator and guest settings. The
+historical `test` phase assumed CP1 was on port 2. Live MAC learning now places
+worker1 on 2 and CP1 on 8. Do not replay that pilot or its old rollback.
+Use the [existing-cabling recovery paths](vlan-client-migration.md#switch-recovery-with-existing-cabling).
 
 The [wired probe](../../ansible/files/wifi-vlan-probe.sh) accepts
 `20 technitium`, `40 technitium` or `50 technitium`:
@@ -445,7 +488,7 @@ separate; VyOS still serves clients.
 | VyOS native configuration | Ansible core, OpenSSH, Jinja, the pinned image/native CLI | [Native configuration](../../vyos/config.boot.j2) and [profiles](../../vyos/baseline.yml); Terraform owns the VM, not a second router configuration writer. |
 | Bounded wired VLAN-20 pilot | Same controller Ansible/SwOS environment; strict-host-key SSH; cp1 root with Bash/iproute2 network namespaces, coreutils `timeout`/`install`, Python 3, ping/curl; native router tcpdump and confirmed-commit CLI | [Router phases](../../ansible/playbooks/vyos-vlan20.yml), [switch phases](../../ansible/playbooks/swos-vlan20.yml) and [temporary probe](../../ansible/files/vlan20-probe.sh). Explicit opt-in and fresh private recovery directory; switch password only in child environment. Native five-minute trial must be confirmed only after actual acceptance. No new collection/package or VM creation is required. |
 | Unraid settings API | `sullivtr/graphql` `2.6.1` | [Unraid root](../../terraform/unraid/main.tf), lockfile and the installed GraphQL schema. Destructive/operational mutations are outside this lane. |
-| Technitium OS/sync | NixOS module, `writeShellApplication`, Git/curl/jq runtime inputs | [Nix configuration](../../nix/hosts/technitium/configuration.nix); [local checks](../../nix/hosts/technitium/check.nix) pin an official NixOS 25.11 archive and unpacked SHA256 for validation. This does not update/pin the running host's channel; `stateVersion = "25.11"` is not a channel lock. |
+| Technitium OS/sync | NixOS module, `writeShellApplication`, Git/curl/jq, GNU awk/coreutils/diffutils and BIND `named-checkzone`/`dig` | [Nix configuration](../../nix/hosts/technitium/configuration.nix); [local checks](../../nix/hosts/technitium/check.nix) pin an official NixOS 25.11 archive and unpacked SHA256 for validation. This does not update/pin the running host's channel; `stateVersion = "25.11"` is not a channel lock. |
 | Tablet controller tools | Nixpkgs `nixos-26.05`; `android-tools`, Bash, coreutils, curl, GnuPG, OpenSSH, jq | [Tablet flake](../../nix/android-tablet/flake.nix). Use `nix --extra-experimental-features 'nix-command flakes' develop ./nix/android-tablet`; review locking/fetches before accepting input changes. |
 | Kubernetes resources | Fleet GitRepo paths, each bundle's manifests and Helm chart/values | [Fleet sources](../../gitops/rancher/fleet/README.md). Check per-bundle versions; do not substitute a workstation Helm upgrade for GitOps reconciliation. |
 | Repository validation | Hook revisions, gitleaks configuration, workflow actions | [Pre-commit hooks](../../.pre-commit-config.yaml), [security workflow](../../.github/workflows/security.yml) and [gitleaks rules](../../.gitleaks.toml). |
@@ -476,7 +519,7 @@ remains mutating even when credential lookup itself is read-only.
 | [scripts/unraid-terraform-run.sh](../../scripts/unraid-terraform-run.sh) | Terraform, OpenSSL, getent, CA certificates; supplied `TF_VAR_unraid_api_key` or working `bw`/`BW_SESSION`; optional `UNRAID_KEY_BW_ITEM`; correct `nas.owl.red` resolution | May create a local CA bundle and contacts NAS TLS before Terraform. Validate the expected appliance certificate/trust independently; do not blindly change client DNS or disable TLS globally. |
 | [scripts/bitwarden-k8s-secrets-sync.sh](../../scripts/bitwarden-k8s-secrets-sync.sh) | kubectl, jq, `bws`, base64, iconv; authorized kubeconfig; `BWS_ACCESS_TOKEN`, `BW_PROJECT_ID`, `BW_ORGANIZATION_ID`; reviewed namespace/type exclusions | Reads Kubernetes secrets, creates/updates Secrets Manager values and replaces generated output. It is a credential migration, not a harmless setup check; controller-owned secrets must stay excluded. |
 | [scripts/check-bitwarden-placeholders.sh](../../scripts/check-bitwarden-placeholders.sh) | Bash, find, grep, sed, tr; repository manifests | Offline, read-only UUID/placeholder guard; cannot prove a referenced secret exists in BWS. |
-| [nix/hosts/technitium/sync.test.sh](../../nix/hosts/technitium/sync.test.sh) | Bash 4.4+, jq, Git and GNU file utilities | Offline fake-Git/API test; temporary directories only, no infrastructure credentials or real API calls. |
+| [nix/hosts/technitium/sync.test.sh](../../nix/hosts/technitium/sync.test.sh) | Bash 4.4+, Git, jq, GNU awk/coreutils/diffutils and `named-checkzone` (Ubuntu: `bind9-utils`) | Mock API, real zone parsing and real private Git commits for transition tests. The [native trial](../../nix/hosts/technitium/zone-transition.native-test.sh) also needs the indicated Nix server binary, `dig`, `openssl`, `ip` and `unshare -Urn`; it never contacts the LAN. |
 
 ### Ansible Wrappers And Local SwOS Modules
 
@@ -520,7 +563,7 @@ owner-only controller state; it must not be committed.
 |-------------|-------------------------|-----------------------|
 | [ansible/files/iptag-main.sh](../../ansible/files/iptag-main.sh) | Deployed Proxmox host/root; Bash, `qm`/`pct`, timeout, ping and GNU utilities; guest-agent/container address access where used | Runtime service writes guest/container tags. Install/configure via its Ansible owner. |
 | [ansible/files/ping-instances.sh](../../ansible/files/ping-instances.sh) | Deployed Proxmox host/root; Bash/`qm`/GNU utilities and QEMU guest-agent ping for explicitly tagged VMs | Managed watchdog can stop/start opted-in VMs; one controller, no LXC monitoring, no implicit router/NAS opt-in. |
-| [nix/hosts/technitium/sync.sh](../../nix/hosts/technitium/sync.sh) | NixOS LXC with Bash/Git/curl/jq/coreutils; repository fetch access; private API token with required settings/zones/DHCP View+Modify permissions; existing declared scopes and explicit host activation policy | Writes Technitium configuration and serving state. Nix embeds the script; no manual copy/run is a substitute for approved IaC rollout and no-offer verification. |
+| [nix/hosts/technitium/sync.sh](../../nix/hosts/technitium/sync.sh) | NixOS LXC with Bash/Git/curl/jq, GNU awk/coreutils and BIND `named-checkzone`; repository fetch access; private API token with required settings/zones/DHCP View+Modify permissions; existing declared scopes and explicit host activation policy | Writes Technitium configuration and serving state. Nix embeds the script; no manual copy/run is a substitute for approved IaC rollout and no-offer verification. |
 
 ### Optional Tablet Scripts
 

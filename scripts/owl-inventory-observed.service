@@ -1,0 +1,15 @@
+[Unit]
+Description=Match the new inventory observation using verified cached intelligence
+After=owl-software-inventory.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/owl.red
+ExecStart=/usr/bin/unshare -Urn /usr/bin/bash %h/owl.red/scripts/inventory-feed-refresh.sh observed
+TimeoutStartSec=45min
+KillMode=control-group
+UMask=0077
+Nice=10
+CPUQuota=100%
+MemoryMax=2G
+NoNewPrivileges=yes

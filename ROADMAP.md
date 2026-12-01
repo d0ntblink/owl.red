@@ -79,25 +79,36 @@ Reference: [storage design and procedures](docs/guides/shared-storage.md).
 
 Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/guides/wifi-architecture.md).
 
-- [ ] Finish CSS326 VLAN ingress hardening: declare native VLAN 1 membership and
-  a recovery path before Strict filtering, preserve hybrid trunks 22/24/25,
-  classify remaining access ports and packet-test rejection of injected tags.
+- [ ] Qualify the declared native VLAN 1 candidate before any global table
+  write or Strict filtering; preserve hybrid trunks 22/24/25 and the
+  [verified native recovery paths on 8/26](docs/guides/vlan-client-migration.md#switch-recovery-with-existing-cabling).
+  Classify remaining access ports and packet-test rejection of injected tags.
   The unmanaged MokerLink cannot enforce per-endpoint VLAN permissions.
 - [ ] Qualify Merkury's offline/local control after onboarding.
   [Decision 024](docs/decisions/024-single-ssid-iot-ppsk.md) records the firmware
   and isolation corrections with bounded network acceptance.
-- [ ] Soak AP stability and test controller-outage recovery, broader VLAN 50/guest
-  cross-band isolation, IoT integrations and measured MokerLink Extend-mode speed.
+- [ ] Evaluate the independent [AP soak](docs/guides/wifi-architecture.md#current-access-point)
+  after Dec 8 05:50 UTC; test wireless continuity through controller outage,
+  broader VLAN 50/guest cross-band isolation and IoT integrations. The
+  installed Extend-mode download path has been measured, not its line rate.
 - [ ] Complete the [device migration and physical checks](docs/guides/vlan-client-migration.md):
   target-SSID tablet identity, remaining client placement, RF coverage,
   static-appliance addressing and protected recovery/access ports.
 - [ ] Add narrowly scoped device-specific and multicast policies where required;
-  verify required media, printing and discovery flows without broad management access.
+  verify handset casting/playback and printing without broad management access.
+  The [Shield-only discovery repair](docs/guides/guest-wifi-troubleshooting.md#firewall-ordering-and-persistence)
+  passed a lease-bound guest test. The [single-record publication guard](gitops/technitium/README.md#single-record-publication)
+  is live on CT200; the corrected A record is still local. Coordinate
+  publication and verify serving readback separately from handset playback.
+  Canon IPP validation passed from private Wi-Fi, but the printer reports
+  `toner-empty-error`; no test page was queued.
 - [ ] Complete an RF/coverage walk and broader handset captive-browser checks.
   The owner-confirmed browser login and automated guest acceptance already passed;
   these do not establish coverage, roaming or universal handset compatibility.
-- [ ] Qualify a truthful client-specific CAPPORT endpoint before advertising
-  DHCP option 114; keep it absent until the endpoint is proven.
+- [ ] Keep DHCP option 114 absent. The native status qualification coincided
+  with an [openNDS abort and automatic restart](terraform/proxmox/guest-portal/README.md#december-1-guest-gateway-incident-and-recovery).
+  Qualify a vendor-supported fix, trustworthy client attribution and an HTTPS
+  endpoint on an isolated target before any further production trial.
 - [ ] Review and increase the openNDS guest session duration from the current
   120 minutes. Align the gateway session and idle timeouts with the FAS Authmon
   session length, then qualify whether a supported AP-disassociation signal can
@@ -106,15 +117,14 @@ Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/gu
   is proven.
 - [ ] Qualify GWN Manager backup/restore and backend certificate renewal; rotate
   temporary bootstrap credentials through the established secret store.
-- [ ] Publish the GWN public trust-anchor fix under the DNS/DHCP publication
-  guard, then reconcile the active Fleet path and verify adoption. The
-  [current served revision cannot render the bundle](terraform/proxmox/gwn-manager/README.md#recovery-and-publication);
-  local ingress health alone does not establish GitOps ownership.
 - [ ] Confirm cancellation/refund of the earlier GWN7665 order.
 - [ ] Extend the existing Tailscale setup with reviewed management routing,
   access rules and split DNS; verify access from outside the home network.
-- [ ] Qualify the guest gateway's upstream NTP path without widening guest
-  access, then verify remaining appliance/DHCP clients select their advertised
+  The Windows workstation reported `NoState`, offline, with no tailnet IP;
+  the NAS was online but reported no other online peer and no primary route.
+- [ ] Qualify the guest gateway's **upstream** NTP path without widening guest
+  access. [All five advertised downstream servers now answer](terraform/proxmox/guest-portal/README.md#guest-facing-ntp-acceptance);
+  verify remaining appliance/DHCP clients actually select their advertised
   authority. [Proxmox](docs/guides/proxmox-node-upgrades.md#change-only-the-proxmox-clock-source),
   [Talos](docs/guides/proxmox-terraform.md#talos-time-source) and Unraid have
   been verified separately; DHCP option 42 is not evidence of client use.
@@ -122,14 +132,28 @@ Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/gu
 ## Identity And Observability
 
 - [ ] Qualify the [authentik pilot](gitops/traefik/README.md#internal-sso-evaluation-not-deployed):
-  prove native clients/API access, MFA/passkeys and fresh local recovery logins
-  with the IdP unavailable before gating any service. Keep Cloudflare Access
-  separate from LAN recovery.
+  complete actual authentik federation, human MFA/passkey and recovery drills
+  before gating any service. A fresh Grafana local login and native API access
+  passed an isolated IdP-unavailable trial. Keep Cloudflare Access separate.
 - [ ] Validate the [Prometheus/Alertmanager/Grafana plan](docs/guides/observability.md):
-  prove least-privilege scrapes, peak resource/retention budgets, missing-data
-  behavior and alert delivery/recovery before rollout.
-- [ ] Measure seven representative days of log ingestion and qualify queries,
-  costs and restore of the [preferred Loki design versus ELK](docs/guides/observability.md#general-logs-loki-or-elk).
+  qualify kubelet CA rotation, peak resource/retention budgets and delivery of
+  the tested missing/stalled/failing Gatus alerts to the approved operator
+  receiver. Isolated webhook routing, repeat suppression, silence expiry and
+  resolved receipts passed; no production notification was sent.
+  The named-node scrape passed from both the controller and a restricted pod.
+  Native Prometheus passed an isolated two-CA rollover and rollback; live
+  provisioning of the authentic next node CA has not been demonstrated.
+  The [live CP2 budget pilot](docs/guides/observability.md#seven-day-gatus-budget-measurement-active)
+  measures two real Gatus client paths until Dec 8 08:55 UTC; first-scrape
+  results do not establish peak costs or on-call receipt.
+- [ ] Measure source versus accepted log volumes through seven representative
+  days, including rotation, gaps and busy-period costs for the
+  [preferred Loki design versus ELK](docs/guides/observability.md#general-logs-loki-or-elk).
+  Selected sources in all four platform classes have bounded retained-count
+  measurements. Physical expiry of a settled old chunk, retained-data
+  controls, range queries, cold restore and a 20,000-line count/byte
+  reconciliation under 1 CPU / 512 MiB passed on the isolated pin;
+  that is not a production-scale retention or ingest-loss guarantee.
   Budget Wazuh's indexer separately; do not deploy parallel general-log stacks.
 
 ## Threat Protection
@@ -137,23 +161,25 @@ Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/gu
 - [ ] Replace the WSL-dependent software-inventory timer with an always-on,
   Fleet-managed Kubernetes CronJob: compare observed deployed identities every
   15 minutes, reuse digest-keyed SBOMs and scan only new/changed identities.
-  Integrate the [qualified list-only Kubernetes reader](gitops/software-inventory/reader.yaml)
-  and dedicated restricted NAS/Proxmox collection access, not an administrator
-  kubeconfig or general controller SSH key. Add
+  The [suspended identity CronJob](gitops/software-inventory/observer.yaml) passed
+  two live checkpoint runs. Integrate dedicated restricted NAS/Proxmox collection
+  and a protected SBOM cache, not an administrator kubeconfig or general SSH key. Add
   deployment-triggered refreshes where useful, retaining periodic reconciliation,
   freshness/failure alerts and a verified handoff before disabling the WSL timer.
 
-- [ ] Integrate the [software inventory and SBOM workflow](docs/guides/software-inventory.md)
-  with a personal vulnerability news feed: review CPE candidates, retain PURL and
-  vendor/backport-aware matching, report stale/missing coverage and send deduplicated
-  actionable alerts. Extend coverage to firmware/endpoints separately; do not
-  treat an inventory or naming match as a confirmed vulnerability. Refresh
-  vulnerability intelligence independently of commits/deployments so newly
-  disclosed issues in unchanged software are not missed. Evaluate maintained
-  SBOM analysis such as Grype/Trivy or Dependency-Track before custom matching.
+- [ ] Extend the [private vendor-aware Atom feed](docs/guides/software-inventory.md#private-personal-vulnerability-feed)
+  beyond qualified Alpine 3.23 main and Debian 12/13 stable matches; review CPE-only evidence and
+  verify deduplicated notification and recovery at the approved receiver.
+  Endpoint/firmware coverage is separate. Daily Grype intelligence refresh and
+  offline digest/DB-keyed matching now run independently of deployments.
 - [ ] Qualify Suricata rule updates on the pin: the [live loader check](vyos/README.md#passive-ids-check-the-running-rule-engine)
   found **zero rules loaded**. The [pinned engine passed an offline alert/control test](vyos/README.md#offline-alert-acceptance).
-  Qualify production resource limits and retention; prove a
+  The native updater and 40 passive vendor rules passed isolated load and
+  a 20,000-packet benign DNS replay. One isolated engine passed hot reload,
+  invalid-candidate refusal, syslog canary delivery and rollback. The live
+  [read-only EVE view](monitoring/suricata-events.py) returned anomaly records,
+  not signature alerts. Qualify
+  production resource limits and retention; prove a
   controlled alert reaches a useful read-only diagnostics view on the pinned
   VyOS build. Start with passive IDS; native service availability does not prove
   working rules or inline IPS. Any blocking path needs separate support,
@@ -164,23 +190,20 @@ Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/gu
   use supported remote log collection for appliances such as VyOS rather than
   installing unsupported agents there. Correlate with the inventory/news feed
   without creating duplicate alerts or treating SIEM as network enforcement.
-- [ ] Define CrowdSec acquisition, parsers and private LAPI placement; validate
-  detection, administrative exclusions, decision expiry and feed-outage behavior
+- [ ] Qualify CrowdSec acquisition and actual parsers for a supported source.
+  The private LAPI fixture passed administrative exclusion, expiry, revocation
+  and outage tests. Native file acquisition and SSH parsing passed source-IP
+  attribution and accepted-key controls on synthetic records; CP2's actual
+  journal producer was verified separately. Validate journal ingestion,
+  real mirror-cache expiry and routed source attribution
   before enabling a single supported enforcement path.
-- [ ] Select conservative DNS blocklists and IP feeds, including Spamhaus DROP
-  and any FireHOL policy. Define update, licensing, false-positive and rollback
-  behavior before activation; do not combine incompatible or overlapping feeds blindly.
-- [ ] Provide searchable connection diagnostics with time, address, port,
-  protocol, interface, rule and verdict filters; prefer an existing log backend.
 - [ ] Assess remaining Zenarmor-like application/category visibility and control
   gaps after native firewall, Suricata, DNS/reputation filtering and logging are
   qualified. These layers are not equivalent to application-aware inline DPI.
   Prefer supported solutions; do not install an unsupported packet engine on
   VyOS or silently introduce TLS interception or another inline gateway.
-- [ ] Evaluate Zeek or Security Onion only if deeper network metadata/forensics
-  is needed beyond the chosen tools. Review mirrored-traffic coverage, encrypted
-  traffic limitations, sensor resources and retention before adding another
-  platform; router-only observation does not cover every same-VLAN connection.
+
+Reference: [qualified connection diagnostics, selected feeds and sensor decisions](vyos/README.md#layered-security-requirements).
 
 ## Public DNS And External Access
 

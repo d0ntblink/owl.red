@@ -1,0 +1,167 @@
+---
+- name: Qualify or repair the guest-facing clock without restarting openNDS
+  hosts: guest_portal_stage
+  become: true
+  gather_facts: false
+  vars:
+    guest_ntp_phase: plan
+    config_path: /etc/config/opennds
+    ntp_line: "  list users_to_router 'allow udp port 123 to 10.0.30.1'"
+    recovery: "{{ lookup('env', 'HOME') }}/.local/state/owl-red/guest-local-ntp"
+  tasks:
+    - name: Require the qualified gateway and explicit permission for writes
+      ansible.builtin.assert:
+        that:
+          - vm_id | int == 104 and ansible_host == '127.0.0.1' and ansible_port | int == 22104
+          - guest_ntp_phase in ['plan','apply','rollback']
+          - guest_ntp_phase == 'plan' or (guest_ntp_allowed | default(false) | bool and not ansible_check_mode)
+
+    - name: Verify native input ownership, downstream source policy and clock
+      ansible.builtin.shell: |
+        set -eu
+        export LC_ALL=C
+        test "$(dpkg-query -W -f='${Version}' opennds)" = '10.3.1+dfsg-1'
+        test "$(cat /sys/class/net/portal-transit/address)" = 02:6f:77:31:01:04
+        test "$(grep -c '^config ' /etc/config/opennds)" = 1
+        grep -Fxq 'config opennds' /etc/config/opennds
+        grep -Fxq "  option gatewayinterface 'br-guest'" /etc/config/opennds
+        grep -Fxq "  option gatewayport '2050'" /etc/config/opennds
+        nft list chain ip nds_filter ndsINP | grep -Eq 'iifname "br-guest".*jump ndsRTR'
+        nft list chain inet owl_portal_guard input | grep -Eq 'iifname "br-guest" ip saddr 10\.0\.30\.0/24 udp dport \{ 53, 123 \} accept'
+        systemctl is-active --quiet opennds
+        systemctl is-active --quiet chrony
+        chronyc accheck 10.0.30.30 | grep -Fxq '208 Access allowed'
+        systemctl show opennds -p MainPID --value
+      register: preflight
+      changed_when: false
+      check_mode: false
+
+    - name: Validate the kernel insertion before changing disk or runtime
+      ansible.builtin.script: ../files/opennds-local-ntp.py plan
+      args: {executable: /usr/bin/python3}
+      register: planned
+      changed_when: false
+      check_mode: false
+
+    - name: Read and compare only against the qualified configuration preimage
+      ansible.builtin.stat:
+        path: "{{ config_path }}"
+        checksum_algorithm: sha256
+      register: config_stat
+
+    - name: Create the private controller recovery directory
+      ansible.builtin.file:
+        path: "{{ recovery }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+      when: guest_ntp_phase != 'plan'
+
+    - name: Check whether a controller preimage already exists
+      ansible.builtin.stat:
+        path: "{{ recovery }}/before.conf"
+        checksum_algorithm: sha256
+      register: saved
+      delegate_to: localhost
+      become: false
+
+    - name: Preserve the original before the first live edit
+      when: guest_ntp_phase == 'apply' and not saved.stat.exists
+      block:
+        - name: Require the exact qualified existing file and no existing runtime exception
+          ansible.builtin.assert:
+            that:
+              - planned.stdout | trim == 'planned'
+              - config_stat.stat.isreg and config_stat.stat.uid == 0 and config_stat.stat.mode == '0600'
+        - name: Refuse adopting a pre-existing NTP directive without its original preimage
+          ansible.builtin.command:
+            argv: [grep, -Eq, '^[[:space:]]*list[[:space:]]+users_to_router[[:space:]].*\b123\b', /etc/config/opennds]
+          register: prior_directive
+          changed_when: false
+          failed_when: prior_directive.rc != 1
+        - name: Capture the affected kernel chain off-host before changing it
+          ansible.builtin.command:
+            argv: [nft, -j, -a, list, chain, ip, nds_filter, ndsRTR]
+          register: original_chain
+          changed_when: false
+        - name: Preserve the original live policy privately
+          ansible.builtin.copy:
+            content: "{{ original_chain.stdout }}"
+            dest: "{{ recovery }}/before-chain.json"
+            mode: "0600"
+            force: false
+          delegate_to: localhost
+          become: false
+        - name: Fetch the private configuration off the gateway
+          ansible.builtin.fetch:
+            src: "{{ config_path }}"
+            dest: "{{ recovery }}/before.conf"
+            flat: true
+          no_log: true
+        - name: Set owner-only recovery permissions
+          ansible.builtin.file:
+            path: "{{ recovery }}/before.conf"
+            mode: "0600"
+          become: false
+          delegate_to: localhost
+
+    - name: Allow only the original file or the original plus the single native directive
+      when: guest_ntp_phase != 'plan'
+      block:
+        - name: Require an ordinary owner-only controller preimage
+          ansible.builtin.stat:
+            path: "{{ recovery }}/before.conf"
+            checksum_algorithm: sha256
+          register: protected_copy
+          delegate_to: localhost
+          become: false
+        - name: Reject a missing, linked or unprotected recovery file
+          ansible.builtin.assert:
+            that:
+              - protected_copy.stat.isreg and not protected_copy.stat.islnk and protected_copy.stat.mode == '0600'
+              - config_stat.stat.isreg and not config_stat.stat.islnk and config_stat.stat.mode == '0600' and config_stat.stat.uid == 0
+        - name: Calculate the two allowed configuration digests without printing the file
+          ansible.builtin.set_fact:
+            original_config: "{{ lookup('file', recovery + '/before.conf', rstrip=false) }}"
+          no_log: true
+        - name: Refuse external drift or stale preimage
+          vars:
+            anchor: "  option gatewayport '2050'\n"
+          ansible.builtin.assert:
+            that:
+              - original_config | hash('sha256') == protected_copy.stat.checksum
+              - ntp_line not in original_config
+              - original_config.count(anchor) == 1
+              - config_stat.stat.checksum in [original_config | hash('sha256'), original_config.replace(anchor, anchor + ntp_line + '\n') | hash('sha256')]
+          no_log: true
+        - name: Reconcile the supported generic-Linux openNDS rule in its real config
+          ansible.builtin.lineinfile:
+            path: "{{ config_path }}"
+            line: "{{ ntp_line }}"
+            insertafter: "^  option gatewayport '2050'$"
+            state: "{{ 'absent' if guest_ntp_phase == 'rollback' else 'present' }}"
+            mode: "0600"
+          no_log: true
+        - name: Reconcile only the running local NTP rule
+          ansible.builtin.script: "../files/opennds-local-ntp.py {{ guest_ntp_phase }}"
+          args: {executable: /usr/bin/python3}
+          register: live_result
+          changed_when: live_result.stdout | trim == 'changed'
+        - name: Verify the exact resulting persistent file
+          ansible.builtin.stat:
+            path: "{{ config_path }}"
+            checksum_algorithm: sha256
+          register: after_file
+        - name: Verify persistence and that portal sessions were not restarted
+          vars:
+            anchor: "  option gatewayport '2050'\n"
+          ansible.builtin.assert:
+            that:
+              - after_file.stat.checksum == ((original_config if guest_ntp_phase == 'rollback' else original_config.replace(anchor, anchor + ntp_line + '\n')) | hash('sha256'))
+          no_log: true
+        - name: Require the same active daemon after reconciliation
+          ansible.builtin.command: systemctl show opennds -p MainPID --value
+          register: pid_after
+          changed_when: false
+          failed_when: pid_after.stdout | trim != preflight.stdout | trim

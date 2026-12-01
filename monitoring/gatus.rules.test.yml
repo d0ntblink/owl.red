@@ -1,0 +1,63 @@
+rule_files: [gatus.rules.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 1m
+    input_series:
+      - {series: 'up{job="gatus"}', values: '1+0x14'}
+      - {series: 'gatus_results_endpoint_success{job="gatus",key="client-paths_homepage"}', values: '0+0x6 1+0x7'}
+      - {series: 'gatus_results_total{job="gatus",key="client-paths_homepage",success="false"}', values: '0+1x6 6+0x7'}
+      - {series: 'gatus_results_total{job="gatus",key="client-paths_homepage",success="true"}', values: '0+0x6 1+1x7'}
+    alert_rule_test:
+      - {eval_time: 2m, alertname: OwlClientPathFailing, exp_alerts: []}
+      - eval_time: 6m
+        alertname: OwlClientPathFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, key: client-paths_homepage}
+            exp_annotations: {summary: "Fresh Gatus checks repeatedly fail for client-paths_homepage"}
+      - {eval_time: 8m, alertname: OwlClientPathFailing, exp_alerts: []}
+      - eval_time: 12m
+        alertname: OwlClientCheckNotReporting
+        exp_alerts:
+          - exp_labels: {severity: warning, key: client-paths_guest-portal}
+            exp_annotations: {summary: "Gatus has no fresh result for client-paths_guest-portal"}
+  - interval: 1m
+    input_series:
+      - {series: 'up{job="gatus"}', values: '1+0x12'}
+      - {series: 'gatus_results_endpoint_success{job="gatus",key="client-paths_homepage"}', values: '1+0x12'}
+      - {series: 'gatus_results_total{job="gatus",key="client-paths_homepage",success="true"}', values: '100+0x12'}
+      - {series: 'gatus_results_endpoint_success{job="gatus",key="client-paths_guest-portal"}', values: '1+0x12'}
+      - {series: 'gatus_results_total{job="gatus",key="client-paths_guest-portal",success="true"}', values: '10+1x4 0+1x7'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OwlClientCheckNotReporting
+        exp_alerts:
+          - exp_labels: {severity: warning, key: client-paths_homepage}
+            exp_annotations: {summary: "Gatus has no fresh result for client-paths_homepage"}
+      - {eval_time: 10m, alertname: OwlClientPathFailing, exp_alerts: []}
+      - {eval_time: 10m, alertname: OwlGatusScrapeUnavailable, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - {series: 'up{job="gatus"}', values: '0+0x7 stale'}
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: OwlGatusScrapeUnavailable
+        exp_alerts: &monitor_down
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Gatus metrics unavailable; client path state is unknown"}
+      - {eval_time: 14m, alertname: OwlGatusScrapeUnavailable, exp_alerts: *monitor_down}
+      - {eval_time: 14m, alertname: OwlClientCheckNotReporting, exp_alerts: []}
+      - {eval_time: 14m, alertname: OwlClientPathFailing, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - {series: 'up{job="gatus"}', values: '1+0x20'}
+      - {series: 'gatus_results_endpoint_success{job="gatus",key="client-paths_homepage"}', values: '0+0x20'}
+      - {series: 'gatus_results_total{job="gatus",key="client-paths_homepage",success="false"}', values: '1+1x5 6+0x14'}
+      - {series: 'gatus_results_endpoint_success{job="gatus",key="client-paths_guest-portal"}', values: '1+0x20'}
+      - {series: 'gatus_results_total{job="gatus",key="client-paths_guest-portal",success="true"}', values: '1+1x20'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: OwlClientPathFailing, exp_alerts: []}
+      - eval_time: 18m
+        alertname: OwlClientCheckNotReporting
+        exp_alerts:
+          - exp_labels: {severity: warning, key: client-paths_homepage}
+            exp_annotations: {summary: "Gatus has no fresh result for client-paths_homepage"}

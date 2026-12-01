@@ -61,3 +61,12 @@ test('Proxmox native versions retain observed package versions without guessing 
         { name: 'pve-manager', version: '9.0.1' }, { name: 'qemu-server', version: '9.0.0' },
     ]);
 });
+
+test('PVE noninstalled states and repeated kernel rows are not deployed identities', () => {
+    const kernel = 'proxmox-kernel: 1:6.17-2~pve1 (running kernel: 6.17-pve)';
+    assert.deepEqual(proxmoxVersions([kernel, kernel, 'removed: residual config',
+        'broken: not correctly installed', 'removed2: residual config (running kernel: old)'].join('\n')),
+    [{ name: 'proxmox-kernel', version: '1:6.17-2~pve1' }]);
+    assert.throws(() => proxmoxVersions('pkg: unknown package - internal error'), /Unrecognized/);
+    assert.throws(() => proxmoxVersions('pkg: 1.0\npkg: 1.1'), /Conflicting/);
+});

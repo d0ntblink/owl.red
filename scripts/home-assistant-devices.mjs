@@ -5,6 +5,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { spawnSync } from 'node:child_process';
+import { checkShieldTarget } from './ha-shield-target.mjs';
 
 process.umask(0o077);
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,6 +18,10 @@ async function main() {
   const config = JSON.parse(fs.readFileSync(path.join(repository, 'gitops/home-assistant/devices.json'), 'utf8'));
   ensure(config.endpoint === 'https://ha.owl.red', 'Unexpected Home Assistant endpoint.');
   ensure(!selected || config.devices[selected], 'Unknown device.');
+  if (phase !== 'inspect' && (!selected || selected === 'shield')) {
+    checkShieldTarget(config.devices.shield, JSON.parse(fs.readFileSync(
+      path.join(repository, 'gitops/technitium/dhcp-reservations.json'), 'utf8')));
+  }
   const stored = parseEnv(fs.readFileSync(path.join(repository, 'env.secret'), 'utf8'));
   const result = spawnSync('bws', ['secret', 'get', config.token_secret_id, '--output', 'json'], {
     env: { ...process.env, BWS_ACCESS_TOKEN: stored.BWS_ACCESS_TOKEN },

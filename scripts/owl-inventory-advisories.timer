@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily advisory refresh independent of Git or workload deployments
+
+[Timer]
+OnCalendar=*-*-* 06:20:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+Unit=owl-inventory-advisories.service
+
+[Install]
+WantedBy=timers.target

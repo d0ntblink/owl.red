@@ -33,7 +33,7 @@ array/boot/power or unrelated service changes.
 | Deploy/change a **k8s app** | **GitOps** (Fleet) | `gitops/<app>/` + add the path to the GitRepo in `gitops/rancher/fleet/` |
 | Add a **k8s secret** | **Bitwarden + operator** | `scripts/bitwarden-k8s-secrets-sync.sh` → `gitops/bitwarden-secrets/` (never a placeholder `bwSecretId`) |
 | Change **VyOS** interfaces, routes, firewall/NAT, DNS/DHCP, NTP or IDS configuration | **Native config through Ansible** | [Native template](../../vyos/config.boot.j2), [profiles](../../vyos/baseline.yml), private inputs and the reviewed candidate/confirmed-commit/save lane; [ADR 022](../decisions/022-vyos-router-replacement.md). No parallel Terraform router-config writer. |
-| Change **VyOS VM hardware/lifecycle** | **Terraform** | [Production/lab root](../../terraform/proxmox/vyos-vm/main.tf); declared direct PCI ownership for VM 103, isolated virtual networking for VM 102. |
+| Change **VyOS VM hardware/lifecycle** | **Terraform** | [Production root](../../terraform/proxmox/vyos-vm/main.tf) owns VM 103 and its direct PCI devices. Its isolated preparation settings apply to that **same VM**, not to a separate lab. No VM 102 is declared or present in the Dec 1 cluster inventory. |
 | Bootstrap a **new host/LXC** | **Terraform lifecycle, then Ansible/NixOS configuration** | Extend the owning root and reusable configuration path; do not add an imperative guest-creation script or keep a completed migration runner. |
 | Change **NTP** for a host | per host | **Unraid** → Terraform (`terraform/unraid`); **Proxmox** → [bounded Ansible chrony play](proxmox-node-upgrades.md#change-only-the-proxmox-clock-source); **Talos** → [machine time patch](proxmox-terraform.md#talos-time-source). LAN authority is VyOS `10.0.10.1`; guest clients use VM 104. |
 | Change a **host's IP** | depends on current authority and address method | Leased address: active DHCP owner's lane plus the target registry; static: that host's Talos/Ansible/appliance lane. Update masks, gateway, routes and VLAN attachment as a reviewed transition, not by reservation alone. |
@@ -43,5 +43,8 @@ array/boot/power or unrelated service changes.
 **Publishing requires review:** Fleet and Technitium read `origin/main`, not
 working-tree edits. Terraform/Ansible follow their own execution lanes. Any new
 SHA, including docs-only, can trigger Technitium's full settings/zone/scope sync;
-coordinate transition guards before pushing. A successful sync or source edit
+coordinate transition guards before pushing. For one existing A record, the
+[generation-12 zone-only path](../../gitops/technitium/README.md#single-record-publication)
+must be armed and verified before the reviewed single-file commit is published.
+A successful sync or source edit
 does not prove runtime convergence.

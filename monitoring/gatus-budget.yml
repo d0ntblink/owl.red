@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 30s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: gatus
+    scheme: https
+    follow_redirects: false
+    body_size_limit: 64KB
+    sample_limit: 6
+    label_limit: 8
+    static_configs:
+      - targets: ["gatus.owl.red:443"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: gatus_results_endpoint_success|gatus_results_total
+        action: keep
+      - source_labels: [key]
+        regex: client-paths_homepage|client-paths_guest-portal
+        action: keep
+      - regex: __name__|key|success|job|instance
+        action: labelkeep

@@ -1,0 +1,99 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: software-inventory
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collector
+  namespace: software-inventory
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inventory-checkpoint
+  namespace: software-inventory
+# Only the observer owns data.checkpoint. Never seed this with production inventory.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: checkpoint-writer
+  namespace: software-inventory
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["inventory-checkpoint"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: checkpoint-writer
+  namespace: software-inventory
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: checkpoint-writer}
+subjects:
+  - {kind: ServiceAccount, name: collector, namespace: software-inventory}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: inventory-identities
+  namespace: software-inventory
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: Etc/UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 180
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: collector
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: observe
+              image: node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+              command: [node, /app/checkpoint.mjs]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              resources:
+                requests: {cpu: 25m, memory: 32Mi}
+                limits: {cpu: 200m, memory: 128Mi}
+              volumeMounts:
+                - {name: code, mountPath: /app, readOnly: true}
+                - {name: api, mountPath: /var/run/collector, readOnly: true}
+          volumes:
+            - name: code
+              configMap: {name: inventory-code}
+            - name: api
+              projected:
+                sources:
+                  - serviceAccountToken: {path: token, expirationSeconds: 600}
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items: [{key: ca.crt, path: ca.crt}]
+                  - downwardAPI:
+                      items:
+                        - path: namespace
+                          fieldRef: {fieldPath: metadata.namespace}
+                        - path: pod-uid
+                          fieldRef: {fieldPath: metadata.uid}

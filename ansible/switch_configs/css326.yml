@@ -28,18 +28,18 @@ snmp:
 
 ports:
   # CSS326 port layout (top row = even, bottom row = odd):
-  # SW02:  PP25 → cp1.pve        VLAN 10 access
-  # SW04:  PP26 → cp2.pve        VLAN 10 access
-  # SW06:  PP27 → cp3.pve        VLAN 10 access
-  # SW08:  PP28 → worker1.pve    VLAN 10 access
-  # SW10:  PP29 → storage.pve    VLAN 10 access (bond0 active / obnic0)
-  # SW12:  PP30 → storage.pve    VLAN 10 access (bond0 standby / obnic1)
-  # SW14:  PP31 → ipmi.storage   VLAN 10 access
-  # SW16:  PP32 → pdu.owl.red    VLAN 10 access
-  # SW18:  PP33 unassigned; port/VLAN state retained pending a separate review
+  # SW02:  worker1 native; alias still says cp1. PP25 is an unverified panel label.
+  # SW04:  PP26 → cp2.pve        native PVID 1
+  # SW06:  PP27 → cp3.pve        native PVID 1
+  # SW08:  cp1 native recovery; alias still says worker1. PP28 is unverified.
+  # SW10:  PP29 → storage.pve    native management (bond0 active / obnic0)
+  # SW12:  PP30 → storage.pve    native management (bond0 standby / obnic1)
+  # SW14:  PP31 → ipmi.storage   native PVID 1
+  # SW16:  PP32 → pdu.owl.red    native PVID 1
+  # SW18:  PP33 unassigned; port disabled, removed from client VLANs
   # SW22:  PP35 → network cabinet 802.1Q trunk all VLANs
   # SW23:  direct → edge.owl.red eth0 (VyOS WAN) — not a LAN port
-  # SW24:  PP36 → edge.pve eth0 VLAN 10 mgmt
+  # SW24:  PP36 → edge.pve eth0 native management + tagged clients
   # SFP+1: DAC → edge.owl.red X710 iX11  (10G LAN trunk, active)
   # SFP+2: DAC → nas.owl.red 82599ES iX10 (10G storage uplink, active)
   # Odd ports 01/03/05/07/09/11/13/15/17/19/21: unpatched
@@ -52,7 +52,7 @@ ports:
   - port: 2
     name: "cp1.pve"
     enabled: true
-    assigned_to: cp1.pve.owl.red      # 10.0.10.11 — PP25 <-> SW02
+    assigned_to: worker1.pve.owl.red  # 10.0.10.14; verified source MAC, not the name above
 
   - port: 3
     name: "unpatched-03"
@@ -82,7 +82,7 @@ ports:
   - port: 8
     name: "worker1.pve"
     enabled: true
-    assigned_to: worker1.pve.owl.red  # 10.0.10.14 — PP28 <-> SW08
+    assigned_to: cp1.pve.owl.red      # 10.0.10.11; verified source MAC, not the name above
 
   - port: 9
     name: "unpatched-09"
@@ -162,7 +162,7 @@ ports:
   - port: 24
     name: "edge.pve-mgmt"
     enabled: true
-    assigned_to: edge.pve.owl.red     # PP36 <-> SW24 — edge.pve eth0 VLAN 10 mgmt
+    assigned_to: edge.pve.owl.red     # PP36 <-> SW24 — native management + tagged clients
 
   - port: 25
     name: "sfp1-vyos"
@@ -175,6 +175,14 @@ ports:
     assigned_to: nas.owl.red          # AQUA DAC → 82599ES iX10 — 10G storage uplink (active)
 
 ingress_hardening:
+  # Read-only candidate, deliberately outside the writable `vlans` list.
+  native_membership_candidate:
+    vlan_id: 1
+    member_ports: [2, 4, 6, 8, 10, 12, 14, 16, 22, 24, 25, 26]
+  compute_access_ports:
+    - {port_number: 2, vlan_mode: Optional, vlan_receive: Only Untagged, default_vlan_id: 1, force_vlan_id: false}
+    - {port_number: 4, vlan_mode: Optional, vlan_receive: Only Untagged, default_vlan_id: 1, force_vlan_id: false}
+    - {port_number: 6, vlan_mode: Optional, vlan_receive: Only Untagged, default_vlan_id: 1, force_vlan_id: false}
   access_ports:
     - port_number: 14
       vlan_mode: Optional
@@ -187,7 +195,7 @@ ingress_hardening:
       default_vlan_id: 1
       force_vlan_id: false
 
-# Client memberships and the two dedicated endpoint ingress policies use swos-ap.
+# Client memberships and scoped endpoint receive policies use swos-ap.
 # Native management remains untagged/PVID 1, not tagged VLAN 10.
 vlans:
   - vlan_id: 10

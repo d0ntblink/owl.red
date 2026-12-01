@@ -15,12 +15,18 @@ from swos.platform import PlatformType
 
 RETIRED_MEMBERS = {20: [2, 22, 24, 25], 30: [22, 24, 25], 40: [22, 24, 25], 50: [22, 24, 25]}
 NATIVE_CP1_MEMBERS = {**RETIRED_MEMBERS, 20: [22, 24, 25]}
+# The SW02 alias is stale. Use the learned worker NIC, not the label, for identity.
+COMPUTE_ENDPOINTS = {2: ("cp1.pve", "0023246bdcf9"), 4: ("cp2.pve", "00232470efb0"), 6: ("cp3.pve", "0023246fc24b")}
 
 
 def ingress_target(snapshot, declared):
     identities = {14: "ipmi.storage", 16: "pdu.owl.red"}
+    return endpoint_target(snapshot, declared, identities)
+
+
+def endpoint_target(snapshot, declared, identities):
     if len(declared) != len(identities) or {item["port_number"] for item in declared} != set(identities):
-        raise ValueError("Only the dedicated IPMI and PDU access ports are qualified")
+        raise ValueError("Unqualified endpoint selection")
     if len(snapshot["ports"]) != 26 or len(snapshot["port_vlans"]) != 26:
         raise ValueError("Incomplete native endpoint snapshot")
     result = copy.deepcopy(snapshot)
@@ -39,6 +45,41 @@ def ingress_target(snapshot, declared):
             raise ValueError("Unexpected endpoint VLAN settings")
         result["port_vlans"][number - 1] = wanted
     return result
+
+
+def compute_target(snapshot, policies, number):
+    if number not in COMPUTE_ENDPOINTS or sorted(p["port_number"] for p in policies) != sorted(COMPUTE_ENDPOINTS):
+        raise ValueError("Select exactly one qualified compute port")
+    if any(number in row["member_ports"] and row["vlan_id"] != 1 for row in snapshot["vlans"]):
+        raise ValueError("Compute access port has a tagged membership")
+    return endpoint_target(snapshot, [p for p in policies if p["port_number"] == number],
+                           {number: COMPUTE_ENDPOINTS[number][0]})
+
+
+def check_compute_identity(rows, number):
+    if number not in COMPUTE_ENDPOINTS or not isinstance(rows, list):
+        raise ValueError("Invalid compute identity check")
+    locations = [(row.get("vid"), row.get("prt")) for row in rows
+                 if row.get("adr", "").lower() == COMPUTE_ENDPOINTS[number][1]]
+    if locations != [(1, number - 1)]:
+        raise ValueError("Missing or ambiguous native compute MAC on selected port")
+
+
+def check_native_candidate(snapshot, candidate):
+    members = [2, 4, 6, 8, 10, 12, 14, 16, 22, 24, 25, 26]
+    if candidate != {"vlan_id": 1, "member_ports": members}:
+        raise ValueError("Unreviewed native VLAN membership candidate")
+    ports = snapshot["ports"]
+    if [p["port_number"] for p in ports] != list(range(1, 27)) or {p["port_number"] for p in ports if p["enabled"]} != {*members, 23}:
+        raise ValueError("Unexpected enabled ports; review native membership")
+    if [p["port_number"] for p in snapshot["port_vlans"]] != list(range(1, 27)) or any(
+        p["default_vlan_id"] != 1 or p["force_vlan_id"] or p["vlan_mode"] != "Optional"
+        for p in snapshot["port_vlans"] if p["port_number"] in members
+    ):
+        raise ValueError("Native port state no longer matches the proposal")
+    rows = {r["vlan_id"]: sorted(r["member_ports"]) for r in snapshot["vlans"]}
+    if len(rows) != len(snapshot["vlans"]) or rows != {10: [5], **NATIVE_CP1_MEMBERS}:
+        raise ValueError("Existing native/client memberships must be reviewed again")
 
 
 def ingress_state_allowed(before, current, desired):
@@ -102,12 +143,24 @@ def test_table(table, declared):
     return result
 
 
+def guard_native_memberships(current, target):
+    # SW02 is worker1, not the historical CP1 probe. SW08 and SW26 are recovery paths.
+    for port in (2, 8, 26):
+        before = {row["vlan_id"] for row in current if port in row["member_ports"]}
+        after = {row["vlan_id"] for row in target if port in row["member_ports"]}
+        if before != after:
+            raise ValueError(f"AP workflow cannot change protected port {port} memberships")
+
+
 def main():
     module = AnsibleModule(argument_spec={
         "password": {"type": "str", "required": True, "no_log": True},
-        "phase": {"type": "str", "choices": ["prepare", "test", "apply", "rollback", "ingress-plan", "ingress-apply", "ingress-rollback"], "default": "prepare"},
+        "phase": {"type": "str", "choices": ["prepare", "test", "apply", "rollback", "ingress-plan", "ingress-apply", "ingress-rollback", "native-plan"], "default": "prepare"},
         "declared": {"type": "dict", "required": True},
         "ingress_access_ports": {"type": "list", "elements": "dict", "default": []},
+        "compute_access_ports": {"type": "list", "elements": "dict", "default": []},
+        "compute_port": {"type": "int", "choices": [0, *COMPUTE_ENDPOINTS], "default": 0},
+        "native_candidate": {"type": "dict", "default": {}},
         "recovery_directory": {"type": "path", "required": True},
     }, supports_check_mode=True)
     params = module.params
@@ -118,7 +171,7 @@ def main():
         module.fail_json(msg="The existing Bitwarden switch login is required")
     swos_platform.detect_platform = lambda *args: PlatformType.SWOS
     from swos import get_system_info, get_links, get_port_vlans, set_port_vlan
-    from swos.core import build_post_data, encode_hex_string
+    from swos.core import build_post_data, encode_hex_string, parse_js_object
     from swos.platform import PlatformAdapter
 
     retiring = {int(key): value for key, value in params["declared"].items()} in (RETIRED_MEMBERS, NATIVE_CP1_MEMBERS)
@@ -137,7 +190,8 @@ def main():
             port, vlan = ports[number - 1], native[number - 1]
             if port["port_name"] != name or not port["enabled"] or not port["link_up"]:
                 raise ValueError("A required AP/native management port is not ready")
-            if vlan["default_vlan_id"] != 1 or vlan["vlan_mode"] != "Optional" or vlan["force_vlan_id"] or vlan["vlan_receive"] != "Any":
+            allowed_receive = ("Any", "Only Untagged") if number == 2 else ("Any",)
+            if vlan["default_vlan_id"] != 1 or vlan["vlan_mode"] != "Optional" or vlan["force_vlan_id"] or vlan["vlan_receive"] not in allowed_receive:
                 raise ValueError("Native management VLAN settings changed")
         return {
             "ports": [{key: port[key] for key in ["port_number", "port_name", "enabled", "auto_negotiation"]} for port in ports],
@@ -148,26 +202,47 @@ def main():
     try:
         filename = directory / "ap-switch-before.json"
         current = snapshot()
+        if params["phase"] == "native-plan":
+            check_native_candidate(current, params["native_candidate"])
+            links = get_links("http://10.0.10.2", "admin", params["password"])
+            if len(links) != 26 or links[22]["port_number"] != 23 or links[22]["link_up"]:
+                raise ValueError("WAN-labelled port state changed")
+            module.exit_json(changed=False, verified=True, applied=False)
         if params["phase"].startswith("ingress-"):
-            filename = directory / "ingress-switch-before.json"
+            number = params["compute_port"]
+            if number:
+                scope = (number,)
+                filename = directory / f"ingress-compute-{number}-before.json"
+                if params["phase"] != "ingress-rollback":
+                    response = requests.get("http://10.0.10.2/!dhost.b", allow_redirects=False,
+                                            auth=requests.auth.HTTPDigestAuth("admin", params["password"]), timeout=5)
+                    response.raise_for_status()
+                    check_compute_identity(parse_js_object(response.text), number)
+                def target_for(state):
+                    return compute_target(state, params["compute_access_ports"], number)
+            else:
+                scope = (14, 16)
+                filename = directory / "ingress-switch-before.json"
+                def target_for(state):
+                    return ingress_target(state, params["ingress_access_ports"])
             if params["phase"] == "ingress-plan":
-                desired = ingress_target(current, params["ingress_access_ports"])
+                target_for(current)
                 if filename.exists() and json.loads(filename.read_text()) != current:
                     raise ValueError("Existing ingress recovery preimage differs")
                 if not filename.exists() and not module.check_mode:
                     descriptor = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                     with os.fdopen(descriptor, "w") as output:
                         json.dump(current, output, indent=2)
-                module.exit_json(changed=False, verified=True, planned_ports=[14, 16], planned_field="vlan_receive")
+                module.exit_json(changed=False, verified=True, planned_ports=list(scope), planned_field="vlan_receive")
             before = json.loads(filename.read_text())
-            desired = ingress_target(before, params["ingress_access_ports"])
+            desired = target_for(before)
             if not ingress_state_allowed(before, current, desired):
                 raise ValueError("Unrelated ingress drift; refusing apply/rollback")
             target = before if params["phase"] == "ingress-rollback" else desired
             changed = current != target
             if module.check_mode:
                 module.exit_json(changed=changed, verified=not changed)
-            for number in (14, 16):
+            for number in scope:
                 desired_port = target["port_vlans"][number - 1]
                 if current["port_vlans"][number - 1] == desired_port:
                     continue
@@ -184,7 +259,7 @@ def main():
                 raise ValueError("Endpoint ingress verification failed")
             module.exit_json(changed=changed, verified=True, protected_trunks_unchanged=True)
         if params["phase"] == "prepare":
-            desired_table(current["vlans"], params["declared"])
+            guard_native_memberships(current["vlans"], desired_table(current["vlans"], params["declared"]))
             if retiring:
                 retired_ports(current)
             if filename.exists() and json.loads(filename.read_text()) != current:
@@ -207,6 +282,7 @@ def main():
         if current not in (before, staged, expected, testing):
             raise ValueError("Unrelated switch drift; refusing apply/rollback")
         target = testing if params["phase"] == "test" else expected if params["phase"] == "apply" else before
+        guard_native_memberships(current["vlans"], target["vlans"])
         if current == target or module.check_mode:
             module.exit_json(changed=current != target, verified=current == target)
         if current["vlans"] != target["vlans"]:

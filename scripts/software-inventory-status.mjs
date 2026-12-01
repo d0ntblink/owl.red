@@ -87,7 +87,7 @@ function assess(inventory, feed, attempt, now) {
     }
     const partial = !coverage.uniqueImages || coverage.unresolvedContainers || coverage.pending ||
         coverage.failed || coverage.emptyCatalogs || coverage.missingPlatformSources;
-    return { status: partial ? 'partial' : 'fresh', ageSeconds, coverage };
+    return { status: partial ? 'partial' : 'fresh', observedAt: inventory.observedAt, ageSeconds, coverage };
 }
 
 export function reportStatus(readText, clock = Date.now) {

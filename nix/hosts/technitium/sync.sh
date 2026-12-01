@@ -27,7 +27,7 @@ die()  { log "ERROR: $*" >&2; exit 1; }
 api_json() {
   local endpoint="$1"; shift
   local resp
-  resp=$(curl -sf -X POST "${API_BASE}/${endpoint}" -d "token=${TOKEN}" "$@") \
+  resp=$(printf '%s' "${TOKEN}" | curl -sf -X POST "${API_BASE}/${endpoint}" --data-urlencode 'token@-' "$@") \
     || die "HTTP error calling ${endpoint}"
   local status msg
   status=$(printf '%s' "${resp}" | jq -r '.status // "error"')
@@ -85,6 +85,110 @@ json_to_form_args() {
     "--data-urlencode\u0000", "\(.key)=\(.value | tostring)\u0000"' <<< "$1"
 }
 
+validate_zone() {
+  local zone="$1" file="$2"
+  [[ -f "$file" && ! -L "$file" && -s "$file" ]] || die "Invalid zone file"
+  [[ $(stat -c %s -- "$file") -le 1048576 ]] || die "Zone file exceeds the preflight limit"
+  [[ "$zone" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || die "Invalid zone filename"
+  LC_ALL=C awk '
+    /^[[:space:]]*;/ { next }
+    /^[[:space:]]*\$/ && toupper($1) != "$ORIGIN" && toupper($1) != "$TTL" { exit 1 }
+  ' "$file" || die "Unsupported zone directive: $zone"
+  named-checkzone -q -i local "$zone" "$file" || die "Zone preflight failed: $zone"
+}
+
+# This explicit maintenance mode never falls through to the full-sync writer.
+zone_transition() (
+  local arm="$1" from to name side sha work ttl old_ip new_ip serial_from serial_to ip
+  local zone_path=gitops/technitium/zones/owl.red.zone
+  [[ ! -L "$arm" && -f "$arm" && $(stat -c '%u:%a' "$arm") == "$(id -u):600" ]] \
+    || die "Invalid zone-only authorization file"
+  jq -e 'type == "object" and keys == ["from","name","to"] and
+    (.from,.to | type == "string" and test("^[0-9a-f]{40}$")) and .from != .to and
+    (.name | type == "string" and test("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.owl\\.red$"))' \
+    "$arm" >/dev/null || die "Invalid zone-only transition"
+  from=$(jq -r .from "$arm"); to=$(jq -r .to "$arm"); name=$(jq -r .name "$arm")
+  assert_serving() {
+    jq -e --argjson desired "$SCOPES_JSON" '
+      [.response.scopes[] | {name,enabled}] as $live |
+      ($desired|length)>0 and all($desired[]; .enabled) and
+      all($desired[]; .name as $n | ([$live[]|select(.name==$n)] == [{name:$n,enabled:true}])) and
+      all($live[]; . as $s | ($s.enabled|not) or any($desired[]; .name==$s.name))
+    ' <<< "$SCOPE_STATES" >/dev/null || die "Zone-only transition requires converged serving scopes"
+  }
+  assert_serving
+  if [[ "$CURRENT_SHA" == "$from" && "$LAST_SHA" == "$from" ]]; then
+    log "Zone-only transition armed; waiting for its exact revision"
+    exit 0
+  fi
+  [[ "$CURRENT_SHA" == "$to" && ( "$LAST_SHA" == "$from" || "$LAST_SHA" == "$to" ) ]] \
+    || die "Unexpected revision while zone-only transition is armed"
+  [[ $(git -C "$REPO_DIR" show -s --format=%P "$to") == "$from" &&
+     $(git -C "$REPO_DIR" diff --no-renames --name-status "$from" "$to" --) == $'M\t'"$zone_path" ]] \
+    || die "Zone-only transition is not an isolated single-parent zone edit"
+  work=$(mktemp -d)
+  trap 'rm -f -- "$work"/{from,to}.{zone,rrs,masked,target,serial}; rmdir -- "$work"' EXIT
+  for side in from to; do
+    if [[ "$side" == from ]]; then sha="$from"; else sha="$to"; fi
+    [[ $(git -C "$REPO_DIR" ls-tree "$sha" -- "$zone_path") == '100644 blob '* ]] || die "Expected a regular Git zone blob"
+    git -C "$REPO_DIR" show "$sha:$zone_path" > "$work/$side.zone"
+    validate_zone owl.red "$work/$side.zone"
+    named-checkzone -q -D -i local -o "$work/$side.rrs" owl.red "$work/$side.zone"
+    # Mask exactly the A value and apex serial. TTL, zone contents and all
+    # other SOA fields must remain identical in the canonical database.
+    awk -v owner="$name." -v base="$work/$side" '
+      $1==owner {
+        if (NF!=5 || $3!="IN" || $4!="A") exit 1
+        print $2, $5 > (base ".target"); $5="@address"; a++
+      }
+      $1=="owl.red." && $4=="SOA" {
+        if (NF!=11 || $7 !~ /^[0-9]+$/) exit 1
+        print $7 > (base ".serial"); $7="@serial"; s++
+      }
+      {print}
+      END {if(a!=1 || s!=1) exit 1}
+    ' "$work/$side.rrs" > "$work/$side.masked" || die "Not a single ordinary A record"
+  done
+  cmp -s "$work/from.masked" "$work/to.masked" || die "Additional zone changes refused"
+  read -r ttl old_ip < "$work/from.target"
+  read -r ttl new_ip < "$work/to.target"
+  serial_from=$(<"$work/from.serial"); serial_to=$(<"$work/to.serial")
+  if [[ "$old_ip" == "$new_ip" ]] || (( serial_to <= serial_from || serial_to - serial_from >= 2147483648 )); then
+    die "Expected a new A value and a forward SOA serial"
+  fi
+  native_ip() {
+    api_json zones/records/get -d zone=owl.red --data-urlencode "domain=$name" | jq -er \
+      --arg name "$name" --argjson ttl "$ttl" '
+      .response | select(.zone.name=="owl.red" and .zone.type=="Primary" and
+        .zone.disabled==false and .zone.internal==false and .zone.dnssecStatus=="Unsigned") |
+      .records | select(length==1) | .[0] |
+      select(.type=="A" and .name==$name and .ttl==$ttl and .disabled==false and
+        (.expiryTtl//0)==0 and (.comments//"")=="" and (.rData|keys)==["ipAddress"]) | .rData.ipAddress'
+  }
+  ip=$(native_ip) || die "Live A record is absent, ambiguous or has unmanaged attributes"
+  if [[ "$ip" == "$old_ip" && "$LAST_SHA" == "$from" ]]; then
+    api zones/records/update -d zone=owl.red --data-urlencode "domain=$name" -d type=A \
+      --data-urlencode "ipAddress=$old_ip" --data-urlencode "newIpAddress=$new_ip" \
+      --data-urlencode "ttl=$ttl" -d ptr=false -d createPtrZone=false -d updateSvcbHints=false
+  elif [[ "$ip" != "$new_ip" ]]; then
+    die "Live A record diverged from the reviewed transition"
+  fi
+  [[ $(native_ip) == "$new_ip" ]] || die "A record update not confirmed by native readback"
+  dig +time=2 +tries=1 +norecurse +noall +comments +answer @127.0.0.1 "$name." A |
+    awk -v name="$name." -v ttl="$ttl" -v ip="$new_ip" '
+      /->>HEADER<<-/ && /status: NOERROR,/ {ok=1}
+      /^;; flags:/ && /[ ;]aa[ ;]/ {aa=1}
+      NF && $0 !~ /^;/ {n++; if(NF==5 && $1==name && $2==ttl && $3=="IN" && $4=="A" && $5==ip) hit++}
+      END {exit !(ok && aa && n==1 && hit==1)}' || die "Authoritative A answer not confirmed"
+  read_scope_states
+  assert_serving
+  if [[ "$LAST_SHA" != "$to" ]]; then
+    printf '%s\n' "$to" > "$STATE_DIR/last-sha.next"
+    mv -- "$STATE_DIR/last-sha.next" "$STATE_DIR/last-sha"
+  fi
+  log "Verified zone-only transition; no full sync or DHCP mutation"
+)
+
 # ── Preflight ─────────────────────────────────────────────────────────────────
 
 [[ -s "${TOKEN_FILE}" ]] || die "API token missing at ${TOKEN_FILE} — run Ansible bootstrap first"
@@ -94,10 +198,15 @@ mkdir -p "${STATE_DIR}"
 # ── Git sync ──────────────────────────────────────────────────────────────────
 
 if [[ -d "${REPO_DIR}/.git" ]]; then
+  branch=$(git -C "${REPO_DIR}" symbolic-ref --quiet --short HEAD) || die "Detached sync checkout"
+  [[ "$branch" == main ]] || die "Sync checkout is not on main"
+  dirty=$(git -C "${REPO_DIR}" status --porcelain --untracked-files=normal)
+  [[ -z "$dirty" ]] || die "Sync checkout has local changes; leaving it untouched"
   git -C "${REPO_DIR}" fetch --quiet origin
-  git -C "${REPO_DIR}" reset --hard origin/main --quiet
+  git -C "${REPO_DIR}" merge-base --is-ancestor HEAD origin/main || die "Sync checkout diverged from origin/main"
+  git -C "${REPO_DIR}" merge --quiet --ff-only origin/main
 else
-  git clone --quiet "${REPO_URL}" "${REPO_DIR}"
+  git clone --quiet --branch main "${REPO_URL}" "${REPO_DIR}"
 fi
 
 CURRENT_SHA=$(git -C "${REPO_DIR}" rev-parse HEAD)
@@ -141,6 +250,11 @@ printf '%s' "${SCOPE_STATES}" | jq -e --argjson desired "${SCOPES_JSON}" '
   all(.response.scopes[];
     . as $live | (.enabled | not) or any($desired[]; .name == $live.name))
 ' > /dev/null || die "An unmanaged DHCP scope is enabled; review ownership before proceeding"
+
+if [[ -e "$STATE_DIR/zone-only.json" || -L "$STATE_DIR/zone-only.json" ]]; then
+  zone_transition "$STATE_DIR/zone-only.json"
+  exit 0
+fi
 
 while IFS= read -r name; do
   disable_scope "${name}"
@@ -202,6 +316,17 @@ fi
 
 log "Syncing ${LAST_SHA:0:8} → ${CURRENT_SHA:0:8}"
 
+# A full pass imports every zone. Catch bad input before taking serving
+# scopes offline, not after the first settings or zone write.
+zones="${GITOPS_DIR}/zones"
+[[ -d "${zones}" && ! -L "${zones}" && -f "${zones}/owl.red.zone" ]] \
+  || die "Missing local authoritative zone"
+zonefiles=("${zones}/"*.zone)
+for zonefile in "${zonefiles[@]}"; do
+  zone=$(basename "${zonefile}" .zone)
+  validate_zone "$zone" "$zonefile"
+done
+
 while IFS= read -r name; do
   disable_scope "${name}"
 done < <(printf '%s' "${SCOPES_JSON}" | jq -r '.[].name')
@@ -226,8 +351,7 @@ fi
 # gitops/technitium/zones/*.zone — standard BIND zone files.
 # Each file basename (without .zone) is the zone name.
 
-for zonefile in "${GITOPS_DIR}/zones/"*.zone; do
-  [[ -f "${zonefile}" ]] || continue
+for zonefile in "${zonefiles[@]}"; do
   zone=$(basename "${zonefile}" .zone)
   log "→ zone: ${zone}"
 

@@ -1,0 +1,129 @@
+---
+- name: Collect a bounded AP management-path observation from an existing native host
+  hosts: cp2_pve
+  become: true
+  gather_facts: false
+  vars:
+    soak_phase: plan
+    owned: /usr/local/lib/owl-ap-soak
+  tasks:
+    - name: Require only the qualified CP2 and an explicit write phase
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'cp2_pve' and ansible_host == '10.0.10.12'
+          - soak_phase in ['plan','install','stop']
+          - soak_phase == 'plan' or (soak_allowed | default(false) | bool and not ansible_check_mode)
+    - name: Verify native host identity and reject collisions outside this campaign
+      ansible.builtin.shell: |
+        set -eu
+        test "$(hostname)" = cp2
+        test "$(cat /sys/class/net/vmbr0/address)" = '00:23:24:70:ef:b0'
+        if test -f {{ owned }}/start; then
+          test "$(stat -c '%u:%a:%F' {{ owned }}/start)" = '0:644:regular file'
+          grep -Ex '[0-9]{10}' {{ owned }}/start
+          for f in /etc/systemd/system/owl-ap-soak.service /etc/systemd/system/owl-ap-soak.timer; do
+            test ! -e "$f" || grep -Fxq '# Managed by owl.red/ap-soak' "$f"
+          done
+        else
+          for f in {{ owned }} /var/lib/owl-ap-soak /var/lib/private/owl-ap-soak /etc/systemd/system/owl-ap-soak.{service,timer}; do
+            test ! -e "$f" && test ! -L "$f"
+          done
+          echo new
+        fi
+      args: {executable: /bin/bash}
+      register: owner
+      changed_when: false
+      check_mode: false
+    - name: Stop future observations without deleting evidence
+      ansible.builtin.systemd_service:
+        name: owl-ap-soak.timer
+        state: stopped
+        enabled: false
+      when: soak_phase == 'stop' and owner.stdout != 'new'
+    - name: Install only the finite, unprivileged campaign
+      when: soak_phase == 'install'
+      block:
+        - name: Prepare root-owned code location
+          ansible.builtin.file: {path: "{{ owned }}", state: directory, owner: root, group: root, mode: "0755"}
+        - name: Use host clock to calculate a fixed five-minute start slot
+          ansible.builtin.command: python3 -c 'import time; print(int(time.time())//300*300)'
+          register: clock
+          changed_when: false
+          when: owner.stdout == 'new'
+        - name: Save campaign start without extending an existing experiment
+          ansible.builtin.copy:
+            dest: "{{ owned }}/start"
+            content: "{{ clock.stdout }}\n"
+            mode: "0644"
+            force: false
+          when: owner.stdout == 'new'
+        - name: Calculate explicit UTC calendar days (no recurring job after the window)
+          ansible.builtin.command:
+            argv:
+              - python3
+              - -c
+              - |
+                import datetime as d
+                from pathlib import Path
+                start=int(Path('/usr/local/lib/owl-ap-soak/start').read_text())
+                dates=sorted({d.datetime.fromtimestamp(start+i*300,d.timezone.utc).date() for i in range(2016)})
+                print('\n'.join('OnCalendar='+day.isoformat()+' *:00/5:00 UTC' for day in dates))
+                deadline=d.datetime.fromtimestamp(start+2016*300,d.timezone.utc)
+                print('OnCalendar='+deadline.strftime('%Y-%m-%d %H:%M:%S UTC'))
+          register: schedule
+          changed_when: false
+        - name: Install credential-free sampler
+          ansible.builtin.copy:
+            src: ../../monitoring/ap-soak.py
+            dest: "{{ owned }}/sample.py"
+            mode: "0644"
+        - name: Install native oneshot and private state directory
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/owl-ap-soak.service
+            mode: "0644"
+            content: |
+              # Managed by owl.red/ap-soak
+              [Unit]
+              Description=owl.red AP management-path observation
+              [Service]
+              Type=oneshot
+              DynamicUser=yes
+              StateDirectory=owl-ap-soak
+              StateDirectoryMode=0700
+              UMask=0077
+              PrivateTmp=yes
+              ProtectHome=yes
+              ProtectSystem=strict
+              NoNewPrivileges=yes
+              CapabilityBoundingSet=
+              RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+              IPAddressDeny=any
+              IPAddressAllow=10.0.10.2/32 10.0.10.107/32 10.0.10.201/32
+              MemoryMax=48M
+              CPUQuota=20%
+              TimeoutStartSec=25s
+              ExecStart=/usr/bin/python3 {{ owned }}/sample.py sample
+        - name: Install timer for this campaign only
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/owl-ap-soak.timer
+            mode: "0644"
+            content: |
+              # Managed by owl.red/ap-soak
+              [Unit]
+              Description=Five-minute AP reachability samples for a fixed seven-day campaign
+              [Timer]
+              {{ schedule.stdout }}
+              AccuracySec=1s
+              RandomizedDelaySec=8s
+              Persistent=true
+              Unit=owl-ap-soak.service
+              [Install]
+              WantedBy=timers.target
+        - name: Validate units before activation
+          ansible.builtin.command: systemd-analyze verify /etc/systemd/system/owl-ap-soak.service /etc/systemd/system/owl-ap-soak.timer
+          changed_when: false
+        - name: Activate timer
+          ansible.builtin.systemd_service: {name: owl-ap-soak.timer, daemon_reload: true, enabled: true, state: started}
+        - name: Require a successful first invocation
+          ansible.builtin.systemd_service: {name: owl-ap-soak.service, state: started}
+          changed_when: false

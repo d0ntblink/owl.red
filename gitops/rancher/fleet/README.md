@@ -68,8 +68,9 @@ Do not use an old abbreviated list to replace the active path set.
 
 The 2026-10-30 read-only check confirmed that the live GitRepo already includes
 `gitops/guest-portal`, whose deployment is Ready. Both source templates retain
-that path. `gitops/gwn-manager` is declared in source but remains absent from the
-live path list; adopt it only through the reviewed publication/update procedure.
+that path. On November 30 `gitops/gwn-manager` was added to the active list
+from published revision `7f0c12e` and its deployment converged; see the
+[verified GWN handoff](../../../terraform/proxmox/gwn-manager/README.md#recovery-and-publication).
 Adding the portal to source does not require recreating its deployment or secrets.
 
 ## Local Agent Scheduling
@@ -128,4 +129,3 @@ the chart's `extraTolerations` setting to preserve control-plane eligibility.
 Check live scheduling as well as stored Helm manifests before upgrades: manual
 Deployment changes are not represented by old release values. Keep the existing
 hostname, private bootstrap value, three replicas and application image intact.
-

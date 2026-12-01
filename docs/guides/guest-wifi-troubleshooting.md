@@ -188,7 +188,7 @@ unicast `shield.owl.red` record.
 
 | Rule comment | Kernel location | Match and effect | Persistence |
 |--------------|-----------------|------------------|-------------|
-| `owl-shield-nds-input` | `ip nds_filter`, `ndsRTR` | Accepts guest-interface UDP 5353 only toward `10.0.30.1` or `224.0.0.251`. This gets discovery past openNDS's earlier local-input rejection. | Bootstrap rule for the running daemon; the supported `FirewallRule allow udp port 5353` is added inside `users-to-router` in `/etc/opennds/opennds.conf`. |
+| `owl-shield-nds-input` | `ip nds_filter`, `ndsRTR` | Accepts guest-interface UDP 5353 only toward `10.0.30.1` or `224.0.0.251`, still subject to the later lease guard. | Two destination-specific `users_to_router` entries in `/etc/config/opennds`. The legacy file is not the owner. |
 | `owl-shield-discovery` | `inet owl_portal_guard`, `input` | Same local mDNS destinations, but source must be in `@technitium_leases`. The later guard still denies other guest access to gateway services. | `OWL-SHIELD-DISCOVERY` block appended to `/etc/owl-guest-portal/guard.nft`. |
 | `owl-shield-control-out` | `inet owl_portal_guard`, `forward` | `br-guest` to `portal-transit`, guest source to Shield TCP 8009, new/established state, native authenticated packet mark. | `OWL-SHIELD-CONTROL` block appended to `/etc/owl-guest-portal/enable-forward.nft`. |
 | `owl-shield-control-in` | `inet owl_portal_guard`, `forward` | Shield TCP source 8009 to guest destination, `portal-transit` to `br-guest`, established state and native authenticated packet mark. No new receiver-initiated connection is allowed. | Same control persistence block. |
@@ -200,10 +200,37 @@ drop; they do not replace that drop, flush a table or add an untrusted bypass.
 VyOS still applies its own exact destination/interface/port rule. Consent
 enforcement belongs to the gateway, not to VyOS rule 6115 alone.
 
-The persistent openNDS option is surrounded by `OWL-SHIELD-NATIVE-MDNS`
-markers. The bootstrap avoids restarting the active daemon; a later normal
-openNDS start generates its own local-port rule from configuration. Persisted
-configuration is not proof of a full cold-boot acceptance test.
+**November 30 readback supersedes the earlier mDNS persistence assumption.**
+The `OWL-SHIELD-NATIVE-MDNS` block was in the legacy `/etc/opennds/opennds.conf`,
+not in the running Debian build's authoritative `/etc/config/opennds`. The
+live native `ndsRTR` chain lacked UDP 5353 although the later source-restricted
+guard still contained the discovery rule. A genuine disposable guest lease
+timed out querying DNS-SD. The [input-only repair](../../ansible/playbooks/guest-shield-input.yml)
+restored exactly the two approved local destinations and their authoritative
+UCI declarations. The existing Shield publisher files matched source hashes,
+there was only one published service, and multicast reflection remained off.
+The [discovery-only fixture](../../ansible/files/guest-portal-acceptance.py)
+then resolved only the expected service instance, its SRV port 8009 and A
+record `10.0.20.100`. Live rollback reproduced failure; reapply restored the
+result; the next apply made zero changes. The openNDS PID stayed 833. This
+was **unicast DNS-SD on the guest bridge**, not an RF, multicast handset, or
+end-to-end playback test. No guest-to-private forwarding rule was added.
+
+Run the input play on `--limit guest_portal_stage`, using `--check` for plan,
+or `-e shield_input_allowed=true -e shield_input_phase=repair` / `rollback`.
+The private controller preimage is in `~/.local/state/owl-red/guest-shield-input/`.
+Undo this transaction before using the older guest-NTP preimage; neither
+preimage should overwrite later changes. Do not rerun full gateway preparation.
+
+After the [December 1 openNDS restart](../../terraform/proxmox/guest-portal/README.md#december-1-guest-gateway-incident-and-recovery),
+the two destination-specific native mDNS rules regenerated from UCI. An
+independent fresh-lease DNS-SD test passed again. This verifies persistence
+across that daemon restart; it does not claim cold boot or handset playback.
+
+Unicast DNS was **separately stale**: the served `shield.owl.red` A record
+was `10.0.50.11` while the live MAC-matched reservation/lease is `10.0.20.100`.
+The zone source and SOA were corrected; verify the new answer after coordinated
+publication. The successful DNS-SD test did not depend on this source edit.
 
 These additions are owned by dedicated playbooks, not by a new Terraform VM
 definition or a Fleet application. Replaying the full base gateway setup can

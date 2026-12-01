@@ -24,8 +24,9 @@ not confirmed. Other models remain historical comparison candidates.
   by the owner on 2026-10-27; leave it unchanged pending a controlled test.
   The owner confirms CSS326 port 22 to MokerLink uplink 10,
   with the AP on PoE port 4. The trunk carries native management and tagged
-  VLANs 20/30/40/50; private and guest service are phone-confirmed. Link-speed,
-  coverage and broader IoT tests remain follow-ups.
+  VLANs 20/30/40/50; private and guest service are phone-confirmed.
+  [Installed-path throughput was measured](guides/wifi-architecture.md#current-access-point);
+  negotiated port speed, coverage and broader IoT tests remain distinct.
 
 ### Deployed SSID Layout
 
