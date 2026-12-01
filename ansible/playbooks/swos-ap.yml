@@ -14,12 +14,13 @@
           - wifi_apply_allowed | bool
           - ansible_host == '10.0.10.2'
           - ansible_connection == 'local'
-          - wifi_switch_phase in ['prepare', 'test', 'apply', 'rollback']
+          - wifi_switch_phase in ['prepare', 'test', 'apply', 'rollback', 'ingress-plan', 'ingress-apply', 'ingress-rollback']
 
-    - name: Reconcile only the declared AP VLAN rows with complete native-state guard
+    - name: Reconcile the bounded AP trunk or dedicated endpoint ingress with native-state guards
       swos_ap:
         password: "{{ swos_password }}"
         phase: "{{ wifi_switch_phase }}"
+        ingress_access_ports: "{{ ingress_hardening.access_ports | default([]) }}"
         declared:
           '20': "{{ (vlans | selectattr('vlan_id', 'equalto', 20) | first).member_ports }}"
           '30': "{{ (vlans | selectattr('vlan_id', 'equalto', 30) | first).member_ports }}"

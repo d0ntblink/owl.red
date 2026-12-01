@@ -286,7 +286,7 @@ if (phase === 'bootstrap-local') {
             networkId, ssidSsid: network.ssid, ssidEnable: network.enabled ? 1 : 0,
             ssidVlan: 1, ssidVlanid: network.vlan, ssidNewSsidBand: network.bands.map(band => band === '2.4' ? '2' : band).join(','),
             ssidSecurityType: 1, ssidEncryption: 3, ssidWpaEncryption: 0, ssidWpaKey: secret.password,
-            ssidWepKey: '', ssidIsolation: network.isolate ? 1 : 0, ssidIsolationMode: '0',
+            ssidWepKey: '', ssidIsolation: network.isolate ? 1 : 0, ssidIsolationMode: 'radio',
             bindMacs: [owned[0].mac], removeMacs: [], ssidPortalEnable: 0,
             ssidPortalPolicy: 0, scheduleId: 0, ssidMacFiltering: 0,
             ssidMaclistBlacks: [], ssidMaclistWhites: [], ssidTimedClientPolicy: 0,
@@ -295,6 +295,7 @@ if (phase === 'bootstrap-local') {
           preimage.ssids.push({ name, id: matches[0]?.id, configuration: before });
           fs.writeFileSync(preimageFile, JSON.stringify(preimage), { mode: 0o600 });
           const actualFields = ['ssidSsid', 'ssidEnable', 'ssidVlan', 'ssidVlanid', 'ssidNewSsidBand', 'ssidSecurityType', 'ssidEncryption', 'ssidWpaEncryption', 'ssidWpaKey', 'ssidIsolation', 'ssidPortalEnable'];
+          if (network.isolate) actualFields.push('ssidIsolationMode');
           const changed = !before || actualFields.some(field => String(before[field]) !== String(desired[field]));
           let id = matches[0]?.id;
           if (changed) {

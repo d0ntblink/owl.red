@@ -76,6 +76,55 @@ Preflight requires a private copy of the current saved native configuration at
 `~/.local/state/owl-red/vyos-production/config.boot` (directory `0700`, file
 `0600`). It contains recovery credentials and must not enter Git or chat.
 
+## Passive IDS: check the running rule engine
+
+On November 30 the production router was running Suricata 7.0.10, but its
+**running engine reported zero loaded, failed and skipped rules**. An active
+unit or an empty alert view must not be reported as signature coverage. Query
+the VyOS-generated socket (not the upstream default socket) without reading
+traffic, starting an update or modifying the daemon. From the repository root:
+
+```bash
+set -o pipefail
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 \
+  -o HostKeyAlias=edge.owl.red -o UserKnownHostsFile="$HOME/.local/state/owl-red/vyos-known_hosts" \
+  -i "$HOME/.ssh/id_ed25519_owl_ansible" owl-ansible@10.0.10.1 \
+  'sudo -n /usr/bin/suricatasc -c ruleset-stats /run/suricata/suricata.socket' |
+  jq -cse -f vyos/suricata-rule-health.jq |
+  jq -e 'if .status == "loaded" then . else .,false end'
+```
+
+Nonzero exit means unavailable/invalid statistics, an empty engine or a partial
+load. Even `loaded` proves only loader state: qualify feed revision, resource
+use, a benign alert, read-only delivery and retention before claiming detection.
+The control socket can also issue **writes**: do not mount it into a dashboard
+or hand the dashboard this SSH key. No rule update, IPS or traffic injection is
+part of this check.
+
+### Offline alert acceptance
+
+The [offline test](../scripts/suricata-offline.test.sh) runs Suricata **from
+the pinned ISO** rather than a different distribution package. From the
+repository root, pass the local signature-verified ISO used in Image
+Qualification:
+
+```bash
+bash scripts/suricata-offline.test.sh "$ISO"
+```
+
+The fixture checks the ISO digest, extracts the engine and matching libraries,
+and runs them in a temporary chroot and network namespace with only loopback
+and no default route. It needs no sudo, running VyOS guest, third-party rule
+feed or real capture. The 7.0.10 engine decoded both fixed TEST-NET datagrams:
+the first produced no alert, and the second produced **one** EVE alert with
+the expected signature, addresses, ports, protocol and `allowed` action.
+Temporary events are removed on exit.
+
+This proves the pinned engine can detect a known benign marker and write its
+verdict; it does **not** prove that the production router has loaded a feed or
+delivered alerts to syslog or a read-only UI. Qualify those separately. Do
+not copy the fixture rule onto the router to make its rule count nonzero.
+
 ## Accepted Wired VLAN Pilot
 
 VLAN 20 is now accepted on the bounded cp1-to-router path. Native `eth1.20` is

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Reconcile the bounded AP trunk without changing native management ports."""
+"""Reconcile bounded AP trunks and dedicated native endpoint ingress."""
 
 import copy
 import json
@@ -14,6 +14,44 @@ from swos.platform import PlatformType
 
 
 RETIRED_MEMBERS = {20: [2, 22, 24, 25], 30: [22, 24, 25], 40: [22, 24, 25], 50: [22, 24, 25]}
+NATIVE_CP1_MEMBERS = {**RETIRED_MEMBERS, 20: [22, 24, 25]}
+
+
+def ingress_target(snapshot, declared):
+    identities = {14: "ipmi.storage", 16: "pdu.owl.red"}
+    if len(declared) != len(identities) or {item["port_number"] for item in declared} != set(identities):
+        raise ValueError("Only the dedicated IPMI and PDU access ports are qualified")
+    if len(snapshot["ports"]) != 26 or len(snapshot["port_vlans"]) != 26:
+        raise ValueError("Incomplete native endpoint snapshot")
+    result = copy.deepcopy(snapshot)
+    for item in declared:
+        number = item["port_number"]
+        port = snapshot["ports"][number - 1]
+        current = snapshot["port_vlans"][number - 1]
+        wanted = {
+            "port_number": number, "vlan_mode": "Optional",
+            "vlan_receive": "Only Untagged", "default_vlan_id": 1,
+            "force_vlan_id": False,
+        }
+        if item != wanted or port["port_number"] != number or port["port_name"] != identities[number] or not port["enabled"]:
+            raise ValueError("Unqualified endpoint policy or identity")
+        if current not in (wanted, {**wanted, "vlan_receive": "Any"}):
+            raise ValueError("Unexpected endpoint VLAN settings")
+        result["port_vlans"][number - 1] = wanted
+    return result
+
+
+def ingress_state_allowed(before, current, desired):
+    if set(current) != set(before) or set(desired) != set(before):
+        return False
+    if any(current[key] != before[key] for key in before if key != "port_vlans"):
+        return False
+    if len(current["port_vlans"]) != len(before["port_vlans"]):
+        return False
+    return all(
+        actual in (original, target)
+        for original, actual, target in zip(before["port_vlans"], current["port_vlans"], desired["port_vlans"])
+    )
 
 
 def retired_ports(snapshot):
@@ -36,15 +74,15 @@ def desired_table(table, declared):
     guest = {**active_iot, 30: [18, 24, 25]}
     rack = {20: [2, 18, 22, 24, 25], 30: [18, 22, 24, 25], 40: [18, 22, 24, 25], 50: [18, 22, 24, 25]}
     allowed = {int(key): value for key, value in declared.items()}
-    if allowed not in (base, attached, local_iot, active_iot, guest, rack, RETIRED_MEMBERS):
-        raise ValueError("Only the reviewed AP, DNS trunk and retained cp1 membership is allowed")
+    if allowed not in (base, attached, local_iot, active_iot, guest, rack, RETIRED_MEMBERS, NATIVE_CP1_MEMBERS):
+        raise ValueError("Only the reviewed AP, DNS trunk and CP1 membership states are allowed")
     result = copy.deepcopy(table)
     for vlan, members in allowed.items():
         matches = [row for row in result if row["vlan_id"] == vlan]
         if len(matches) != 1:
             raise ValueError("Missing or duplicate target switch VLAN")
         if vlan == 20:
-            prior = ([2, 25], base[20], attached[20], rack[20], RETIRED_MEMBERS[20])
+            prior = ([2, 25], base[20], attached[20], rack[20], RETIRED_MEMBERS[20], NATIVE_CP1_MEMBERS[20])
         elif vlan == 30:
             prior = ([5], guest[30], rack[30], RETIRED_MEMBERS[30])
         else:
@@ -67,8 +105,9 @@ def test_table(table, declared):
 def main():
     module = AnsibleModule(argument_spec={
         "password": {"type": "str", "required": True, "no_log": True},
-        "phase": {"type": "str", "choices": ["prepare", "test", "apply", "rollback"], "default": "prepare"},
+        "phase": {"type": "str", "choices": ["prepare", "test", "apply", "rollback", "ingress-plan", "ingress-apply", "ingress-rollback"], "default": "prepare"},
         "declared": {"type": "dict", "required": True},
+        "ingress_access_ports": {"type": "list", "elements": "dict", "default": []},
         "recovery_directory": {"type": "path", "required": True},
     }, supports_check_mode=True)
     params = module.params
@@ -78,11 +117,11 @@ def main():
     if not params["password"]:
         module.fail_json(msg="The existing Bitwarden switch login is required")
     swos_platform.detect_platform = lambda *args: PlatformType.SWOS
-    from swos import get_system_info, get_links, get_port_vlans
+    from swos import get_system_info, get_links, get_port_vlans, set_port_vlan
     from swos.core import build_post_data, encode_hex_string
     from swos.platform import PlatformAdapter
 
-    retiring = {int(key): value for key, value in params["declared"].items()} == RETIRED_MEMBERS
+    retiring = {int(key): value for key, value in params["declared"].items()} in (RETIRED_MEMBERS, NATIVE_CP1_MEMBERS)
 
     def snapshot():
         args = ("http://10.0.10.2", "admin", params["password"])
@@ -109,6 +148,41 @@ def main():
     try:
         filename = directory / "ap-switch-before.json"
         current = snapshot()
+        if params["phase"].startswith("ingress-"):
+            filename = directory / "ingress-switch-before.json"
+            if params["phase"] == "ingress-plan":
+                desired = ingress_target(current, params["ingress_access_ports"])
+                if filename.exists() and json.loads(filename.read_text()) != current:
+                    raise ValueError("Existing ingress recovery preimage differs")
+                if not filename.exists() and not module.check_mode:
+                    descriptor = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(descriptor, "w") as output:
+                        json.dump(current, output, indent=2)
+                module.exit_json(changed=False, verified=True, planned_ports=[14, 16], planned_field="vlan_receive")
+            before = json.loads(filename.read_text())
+            desired = ingress_target(before, params["ingress_access_ports"])
+            if not ingress_state_allowed(before, current, desired):
+                raise ValueError("Unrelated ingress drift; refusing apply/rollback")
+            target = before if params["phase"] == "ingress-rollback" else desired
+            changed = current != target
+            if module.check_mode:
+                module.exit_json(changed=changed, verified=not changed)
+            for number in (14, 16):
+                desired_port = target["port_vlans"][number - 1]
+                if current["port_vlans"][number - 1] == desired_port:
+                    continue
+                expected = copy.deepcopy(current)
+                expected["port_vlans"][number - 1] = copy.deepcopy(desired_port)
+                try:
+                    set_port_vlan("http://10.0.10.2", "admin", params["password"], number, vlan_receive=desired_port["vlan_receive"])
+                except requests.RequestException:
+                    pass
+                current = snapshot()
+                if current != expected:
+                    raise ValueError("Endpoint ingress outcome differs; inspect preimage before retrying")
+            if current != target:
+                raise ValueError("Endpoint ingress verification failed")
+            module.exit_json(changed=changed, verified=True, protected_trunks_unchanged=True)
         if params["phase"] == "prepare":
             desired_table(current["vlans"], params["declared"])
             if retiring:

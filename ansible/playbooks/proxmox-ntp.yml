@@ -1,0 +1,135 @@
+---
+- name: Qualify or select the LAN time source on a Proxmox host
+  hosts: proxmox_hosts
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    ntp_phase: plan
+    ntp_conf: /etc/chrony/chrony.conf
+    ntp_pool: pool 2.debian.pool.ntp.org iburst
+    ntp_router: server 10.0.10.1 iburst
+    pool_sha: c88d5bb970adbf75809dc17a319ee579486686077f82395c2d152ed4272a2513
+    router_sha: 693060f1cab9efc2539c25775eaa21d171bda9f8109c66dd20e5a14d059bdeec
+    recovery: "{{ lookup('env', 'HOME') }}/.local/state/owl-red/proxmox-ntp/{{ inventory_hostname }}"
+  tasks:
+    - name: Require a qualified inventory target and an explicit limit for writes
+      ansible.builtin.assert:
+        that:
+          - platform == 'proxmox'
+          - ansible_host in ['10.0.10.3','10.0.10.4','10.0.10.11','10.0.10.12','10.0.10.13','10.0.10.14']
+          - ntp_phase in ['plan','apply','rollback']
+          - ntp_phase == 'plan' or (ansible_limit | default('') | length > 0 and not ansible_check_mode)
+
+    - name: Identify the qualified distro file without reading its contents into logs
+      ansible.builtin.stat:
+        path: "{{ ntp_conf }}"
+        checksum_algorithm: sha256
+      register: current
+
+    - name: Reject unreviewed config or changed file ownership
+      ansible.builtin.assert:
+        that:
+          - current.stat.isreg and current.stat.uid == 0
+          - current.stat.checksum in [pool_sha, router_sha]
+
+    - name: Check quorum, effective sources and a synchronized clock
+      ansible.builtin.shell: |
+        set -eu
+        export LC_ALL=C
+        config=$(chronyd -p)
+        sources=$(printf '%s\n' "$config" | grep -E '^(server|pool|peer|refclock) ')
+        test "$sources" = "{{ ntp_pool if current.stat.checksum == pool_sha else ntp_router }}"
+        for file in /run/chrony-dhcp/*.sources /etc/chrony/sources.d/*.sources; do
+          test ! -e "$file" || exit 1
+        done
+        {% if ntp_phase != 'rollback' %}
+        systemctl is-active --quiet chrony
+        pvecm status | grep -Eq '^Quorate:[[:space:]]+Yes$'
+        chronyc waitsync 2 0.05 0 1
+        {% endif %}
+      changed_when: false
+      check_mode: false
+
+    - name: Measure router offset from this host without setting its time
+      ansible.builtin.command: chronyd -Q -t 6 "server 10.0.10.1 iburst maxsamples 1"
+      environment:
+        LC_ALL: C
+      changed_when: false
+      check_mode: false
+      register: probe
+      when: ntp_phase != 'rollback'
+
+    - name: Require one actual measurement within 50 ms before switching
+      vars:
+        offsets: "{{ (probe.stderr ~ '\n' ~ probe.stdout) | regex_findall('System clock wrong by ([+-]?[0-9]+[.][0-9]+) seconds') }}"
+      ansible.builtin.assert:
+        that:
+          - offsets | length == 1
+          - offsets[0] | float | abs < 0.05
+      when: ntp_phase != 'rollback'
+
+    - name: Keep a controller-side recovery copy before replacing the distro pool
+      when: ntp_phase == 'apply' and current.stat.checksum == pool_sha
+      block:
+        - name: Create the private host-specific recovery directory
+          ansible.builtin.file:
+            path: "{{ recovery }}"
+            state: directory
+            mode: "0700"
+          delegate_to: localhost
+        - name: Preserve the qualified original file
+          ansible.builtin.fetch:
+            src: "{{ ntp_conf }}"
+            dest: "{{ recovery }}/chrony.conf"
+            flat: true
+        - name: Restrict the controller copy to its owner
+          ansible.builtin.file:
+            path: "{{ recovery }}/chrony.conf"
+            mode: "0600"
+          delegate_to: localhost
+
+    - name: Require a matching off-host preimage for any change of source
+      when: ntp_phase != 'plan' and current.stat.checksum != (router_sha if ntp_phase == 'apply' else pool_sha)
+      block:
+        - name: Check the off-host preimage
+          ansible.builtin.stat:
+            path: "{{ recovery }}/chrony.conf"
+            checksum_algorithm: sha256
+          delegate_to: localhost
+          register: original
+        - name: Refuse to proceed without the original distro config
+          ansible.builtin.assert:
+            that: [original.stat.isreg, original.stat.checksum == pool_sha]
+        - name: Replace only the previously qualified source directive
+          ansible.builtin.lineinfile:
+            path: "{{ ntp_conf }}"
+            regexp: "{{ '^' ~ ((ntp_pool if ntp_phase == 'apply' else ntp_router) | regex_escape) ~ '$' }}"
+            line: "{{ ntp_router if ntp_phase == 'apply' else ntp_pool }}"
+            backrefs: true
+            # AppArmor forbids chronyd opening Ansible's root-only staging path.
+            validate: /bin/bash -o pipefail -c 'cat "$1" | /usr/sbin/chronyd -p -f /dev/stdin' validate %s
+          register: edited
+        - name: Identify the installed candidate
+          ansible.builtin.stat:
+            path: "{{ ntp_conf }}"
+            checksum_algorithm: sha256
+          register: installed
+        - name: Require the byte-exact candidate before restarting only chrony
+          ansible.builtin.assert:
+            that: [edited.changed, "installed.stat.checksum == (router_sha if ntp_phase == 'apply' else pool_sha)"]
+        - name: Restart the clock client
+          ansible.builtin.systemd_service:
+            name: chrony
+            state: restarted
+
+    - name: Require synchronization and the selected peer, not just an active unit
+      ansible.builtin.shell: |
+        set -eu
+        chronyc waitsync 30 0.05 0 1
+        chronyc -c -n sources | awk -F, -v router={{ 1 if ntp_phase == 'apply' or (ntp_phase == 'plan' and current.stat.checksum == router_sha) else 0 }} '
+          $1 == "^" {n++}
+          $1 == "^" && $2 == "*" {selected++; lan=($3=="10.0.10.1")}
+          END {exit !(selected==1 && lan==router && (!router || n==1))}'
+      changed_when: false
+      check_mode: false

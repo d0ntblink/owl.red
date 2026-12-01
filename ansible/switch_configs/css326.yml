@@ -174,7 +174,20 @@ ports:
     enabled: true
     assigned_to: nas.owl.red          # AQUA DAC → 82599ES iX10 — 10G storage uplink (active)
 
-# Client memberships are reconciled by swos-ap; ingress filtering is not yet hardened.
+ingress_hardening:
+  access_ports:
+    - port_number: 14
+      vlan_mode: Optional
+      vlan_receive: Only Untagged
+      default_vlan_id: 1
+      force_vlan_id: false
+    - port_number: 16
+      vlan_mode: Optional
+      vlan_receive: Only Untagged
+      default_vlan_id: 1
+      force_vlan_id: false
+
+# Client memberships and the two dedicated endpoint ingress policies use swos-ap.
 # Native management remains untagged/PVID 1, not tagged VLAN 10.
 vlans:
   - vlan_id: 10
@@ -182,7 +195,7 @@ vlans:
     name: "network-devices"   # 10.0.10.0/24 — infra mgmt, DHCP 100-199 via Technitium LXC
 
   - vlan_id: 20
-    member_ports: [2, 22, 24, 25]
+    member_ports: [22, 24, 25]
     learning: true
     name: "private-net"       # 10.0.20.0/24 — trusted wired + WiFi
 

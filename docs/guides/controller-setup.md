@@ -76,6 +76,20 @@ Fleet ownership, bounded poster replacement and cleanup gates.
 For read-only software/version inventory and cached image SBOMs, use the
 [software inventory guide](software-inventory.md). It documents Node, PyYAML,
 kubectl/OpenSSH, pinned Syft, private storage and the WSL user-timer limitations.
+Check report freshness without scanning using `node scripts/software-inventory-status.mjs`.
+For [live Suricata loader counts](../../vyos/README.md#passive-ids-check-the-running-rule-engine),
+use the existing pinned SSH route and jq; no router agent or dashboard credential is required.
+The [offline alert test](../../vyos/README.md#offline-alert-acceptance) uses
+Linux/amd64, the existing signature-verified ISO, `pycdlib` (tested at 1.14.0
+in the project venv), `unsquashfs`, `jq`, `ip`, coreutils, `unshare` and
+`prlimit`. User and network namespaces must be available to the unprivileged
+controller account. Do not substitute root or host networking when they are not.
+
+The [Proxmox time-source play](proxmox-node-upgrades.md#change-only-the-proxmox-clock-source)
+uses the existing Ansible venv, host keys, chrony and PVE quorum tools. For
+[Talos time](proxmox-terraform.md#talos-time-source), use the matching 1.8.1
+client, not the newer controller default; keep local config, trial preimages
+and inverse files owner-only.
 
 ## VyOS Image And Offline Preparation
 

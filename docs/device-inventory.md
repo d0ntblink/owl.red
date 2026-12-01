@@ -700,11 +700,11 @@ MAC rather than its permanent address.
 | platform | Not documented; MAC OUI is registered to Tuya Smart Inc.; LocalTuya compatibility is unverified |
 | role | Outdoor plug with individually controlled outlets; Alexa/Google features are shown by the product image, but their network requirements are unverified |
 | parent | None |
-| network_policy | User-selected internet-connected VLAN 50; LocalTuya and offline operation remain unverified |
+| network_policy | Local-only VLAN 40 after temporary VLAN 50 online onboarding; LocalTuya and offline app operation remain unverified |
 
 | Interface | MAC | Address | Connection |
 |-----------|-----|---------|------------|
-| Wi-Fi | `a0:92:08:50:a5:e4` | DHCP dynamic; no fixed allocation | `owl-red-iot`; VLAN 50 assignment |
+| Wi-Fi | `a0:92:08:50:a5:e4` | DHCP dynamic; no fixed allocation | `owl-red-iot`; VLAN 40 assignment |
 
 ### media-shield
 

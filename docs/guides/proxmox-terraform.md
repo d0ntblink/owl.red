@@ -96,6 +96,36 @@ review resource identity, state, storage, network and power behavior. Do not cop
 NAS/router hardware assignments or execute their passthrough reference commands
 as boilerplate.
 
+## Talos time source
+
+The [shared time patch](../../talos/patches/time.yaml) is consumed by both
+Terraform machine configuration resources. Include it alongside the
+per-node network/storage patches for standalone preparation. Do **not**
+apply the mixed Terraform root to change this one field.
+
+On November 30 the four Talos 1.8.1 nodes had no explicit `machine.time`
+and reported `time.cloudflare.com`. From each node `talosctl time --check
+10.0.10.1` agreed with the router within 2 ms before the change. The native
+`--mode=no-reboot --dry-run` diff added only the time server list. The worker
+was trialled first with `--mode=try --timeout=3m`; the whole returned machine
+configuration, effective time servers, synchronized time, unchanged boot IDs,
+four Ready nodes, API VIP and three direct API endpoints, and three etcd
+voters were checked before and after confirmation. The worker remained on
+the router beyond the rollback interval before control planes were changed
+one at a time. A final check after **all four** rollback deadlines verified
+the time-only change persisted on every node, with synchronization and health
+checks still passing. No provider apply, rebootstrap, PKI change or ISO change.
+
+Use the pinned client and private talosconfig. For each node,
+`get timeservers -o json` must report only `10.0.10.1`,
+`get timestatus -o json` must report `synced: true` and `syncDisabled: false`,
+and `time --check 10.0.10.1` must return an actual comparison. A ready API or
+a fresh configuration timestamp by itself does not prove synchronized time.
+Recovery is **one node at a time**: the exact private preimage and time-only
+`inverse.json` are under `~/.local/state/owl-red/talos-ntp-<hostname>-*/`.
+Check identity, review drift and use the inverse with the same guarded
+dry-run/trial/confirm process. Never replay a stale whole machine config.
+
 ## Inconsistencies / take note
 
 1. **ROADMAP §13.2 table was stale** — it listed the Talos VMs and the NAS as "needs `.tf`", but `601–604`

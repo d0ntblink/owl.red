@@ -44,6 +44,9 @@ retired implementations. They are not instructions to replay migrations.
   YAML RSS subscriptions, Catppuccin themes and Fleet-managed updates.
 - [Software inventory](guides/software-inventory.md): read-only version/image
   collection, cached SBOMs and inputs for a future personal vulnerability feed.
+- [Metrics, alerts and general logs](guides/observability.md): measured baseline,
+  permissions, capacity and rollout gates. [Internal SSO](../gitops/traefik/README.md#internal-sso-evaluation-not-deployed)
+  covers native clients, Cloudflare Access and administrator recovery.
 - [Proxmox](guides/proxmox-terraform.md) and [node upgrades](guides/proxmox-node-upgrades.md).
 - [Shared storage](guides/shared-storage.md) and [PostgreSQL](guides/postgresql.md).
 - [Unraid changes](guides/unraid-making-changes.md) and [power/recovery](guides/power-and-recovery.md).

@@ -1,7 +1,7 @@
 # WAP Buy Order
 
 Research date: 2026-10-23. Updated 2026-10-27: Grandstream GWN7660E received
-and deployed with local GWN Manager IaC. All four SSIDs are active on both bands;
+and deployed with local GWN Manager IaC. At installation four SSIDs were active;
 phone private-internet and guest-portal checks passed. Prior GWN7665 cancellation/refund is
 not confirmed. Other models remain historical comparison candidates.
 
@@ -29,18 +29,10 @@ not confirmed. Other models remain historical comparison candidates.
 
 ### Deployed SSID Layout
 
-The established SSID names and Bitwarden credentials are retained. The local
-Manager API applies and verifies these profiles; repeats report no changes.
-
-| Band | Intended SSIDs | VLANs |
-|------|----------------|-------|
-| 2.4 GHz | `owl.red`, `silence of the lans`, `owl.red-iot-local`, `owl.red-iot-cloud` | 20, 30, 40, 50 respectively |
-| 5 GHz | `owl.red`, `silence of the lans`, `owl.red-iot-local`, `owl.red-iot-cloud` | 20, 30, 40, 50 respectively |
-
-That is four BSSIDs on each radio, eight total. The GWN7660E vendor
-specification lists 16 SSIDs per radio. Reuse the same SSID name on both bands
-only when both BSSes map to that same VLAN/security policy. Guest is active
-behind the retained openNDS gateway; its acceptance fixture and phone login passed.
+The installed layout subsequently changed. The [current Wi-Fi guide](guides/wifi-architecture.md)
+and [Decision 024](decisions/024-single-ssid-iot-ppsk.md) govern the three
+profiles on both bands: private, guest and one IoT SSID with per-device VLAN
+assignment. The capacity comparisons below are purchasing criteria, not live settings.
 
 ## Requirements
 

@@ -146,7 +146,17 @@ intended records and inspect the live serial separately.
 
 ### Transition Safety
 
-- Four checked-in scopes have `enabled: true`; guest 30 remains false. Lifecycle is separate
+- All five checked-in scopes are enabled, including guest 30. The live guest
+  scope on November 30 returned router/NTP `10.0.30.1`, DNS `10.0.30.30`, and
+  no generic or captive portal option field. This is management-plane readback,
+  not a captured client renewal. The Nix check now validates those guest
+  addresses rather than requiring the retired disabled-guest state. The sync
+  source rejects unreviewed guest option fields before any API operation, and
+  validates the reservation manifest before quiescing scopes intended to
+  serve. Explicit disabled intent is still enforced. These guards passed the
+  pinned local Nix build and mock lifecycle tests; they are not installed on
+  CT200 merely by editing or publishing this repository.
+- Lifecycle is separate
   from `scopes/set`: disable/enable calls require a matching `/list` read-back.
   Missing or non-boolean intent is rejected, not treated as an activation default.
 - Nix now explicitly sets `DHCP_ENABLE_ALLOWED=true` for the accepted handoff.

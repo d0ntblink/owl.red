@@ -3,8 +3,9 @@
 ## Status
 
 Accepted on 2026-11-17. The observed mixed-VLAN DHCP failure was resolved after
-upgrading the GWN7660E to 1.0.27.20. Cross-band isolation, Typhur connectivity
-and Merkury's offline application functionality still require verification.
+upgrading the GWN7660E to 1.0.27.20. Representative bidirectional VLAN 40
+cross-band isolation passed after correcting the stored isolation mode.
+Merkury's offline application functionality remains unverified.
 
 ## Context
 
@@ -24,10 +25,11 @@ wireless peer isolation and a short shared passphrase for manual entry.
 - Version the complete import CSV with Ansible Vault encryption and a separate
   random key in Bitwarden. Never commit the usable plaintext import.
 - Keep PPSK accounts UI-owned. The API runner skips ordinary reconciliation
-  of the IoT profile; bounded migration operations verify exact readback.
+  of the IoT profile; bounded operator changes verify exact readback.
 - Retire `owl.red-iot-local` and `owl.red-iot-cloud`. Keep `owl.red` and
-  `silence of the lans` unchanged. The two obsolete profiles were removed with
-  private restore preimages retained.
+  `silence of the lans`, retaining their names, VLANs, credentials and portal
+  ownership. The two obsolete profiles were removed with private restore
+  preimages retained.
 - Preserve Technitium DHCP/DNS ownership, VyOS routing/firewall policy and
   native management access. Do not enable AP DHCP or a second enforcement lane.
 
@@ -44,10 +46,11 @@ common VLAN 50, ecobee gets a fresh lease and an established public-service
 session, but fresh DHCP then fails for a VLAN 40 camera. This discriminates
 the AP's mixed-VLAN forwarding behaviour from a WAN firewall or DNS problem.
 
-The common VLAN remains 40. Trials of tagging disabled, broadcast/Proxy
+The common VLAN remains 40. Pre-upgrade trials of tagging disabled, broadcast/Proxy
 ARP, multicast-to-unicast, named isolation mode and equivalent WPA-key
-representation did not pass acceptance and were reverted. No failed trial
-remains active. DNS and Traefik targets are unchanged and verified.
+representation did not resolve fresh DHCP and were reverted. No DHCP workaround
+remains active. The later supported isolation-mode correction is qualified
+below. DNS and Traefik targets are unchanged and verified.
 
 After establishing Ethernet management, the AP was upgraded through GWN
 Manager to the model's stable 1.0.27.20 release using the versioned vendor HTTPS
@@ -62,7 +65,25 @@ fresh VLAN 50 lease plus an established public-service session for ecobee, with
 common VLAN 40 and unchanged PPSK bindings. Both cameras retained gateway
 access, peer HTTP/ICMP denial and WAN HTTP denial. Typhur and Merkury were absent
 from the native current-client list, so their post-upgrade connectivity is not
-claimed. No router, switch, DHCP authority, DNS or Traefik change was required.
+claimed from that inspection. Typhur was subsequently verified online at
+`10.0.50.100` with bidirectional public-service traffic. No router, switch,
+DHCP authority, DNS or Traefik change was required.
+
+A later cross-band test found that stored isolation mode `0` allowed a 5 GHz
+VLAN 40 test client to reach both 2.4 GHz cameras on HTTP and RTSP. The installed
+controller accepts named values, including `radio`, not `0`. Changing only
+IoT's isolation mode to `radio` passed a representative bidirectional test:
+test-client-to-foyer HTTP and foyer-to-test-client RDP were denied, while DNS,
+camera-local HTTP and gateway-to-test-client RDP controls passed. Actual
+BSSIDs/bands were verified around the probes. The temporary MAC-bound account
+and client profile were removed; all seven appliance accounts were unchanged.
+
+Guest's matching invalid mode was also corrected to `radio`, preserving every
+other guest, private and IoT configuration field. The API reconciler now writes
+the supported value and includes isolation mode in drift/readback checks.
+Final checks retained camera peer/WAN denial and observed bidirectional ecobee
+and Typhur public-service packets. This does not claim broader VLAN 50/guest
+cross-band coverage, controller-outage recovery or application integration.
 
 Temporary internet revocation requires actual reassociation/address verification
 and removal of the device's retained old-IP connection state where present.

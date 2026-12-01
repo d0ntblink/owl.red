@@ -119,7 +119,22 @@ is independent: renew it before expiry and update the public trust anchor,
 runtime CA input and ingress Secret together. No automatic backend certificate
 rotation job is configured.
 
-Live ingress/Homepage/DNS were applied from the local source without a commit or
-push. The new Fleet path is declared in both source GitRepo templates; publish
-the reviewed files and reconcile the active GitRepo path before relying on Fleet
-for ongoing ownership. Do not silently publish unrelated work.
+On November 30 the controller answered the application readiness request, and
+the direct backend passed CA and IP verification. Fleet was reading `209d62e`;
+both GitRepo templates contained `gitops/gwn-manager` but the active `fleet-local`
+GitRepo did not. A clean render of that revision failed: the public
+`backend-ca.pem` was present on the workstation but missing from Git. Do not
+add the live path against that revision.
+
+The bundle now uses `backend-ca.crt`, **one public CA certificate**, without
+relaxing the ignore rules for PEM files or keys. Never publish
+the controller's CA key, backend key, API session or recovery export. Before
+adoption, verify the reviewed revision renders from a clean checkout, then
+verify the actual backend with `openssl s_client -connect 10.0.10.32:8443
+-verify_ip 10.0.10.32 -CAfile gitops/gwn-manager/backend-ca.crt
+-verify_return_error </dev/null`. Coordinate the Technitium publication guard
+before pushing; do not silently publish unrelated work. Compare existing live
+resource ownership before asking Fleet to adopt the route. Recheck bundle
+readiness, application JSON and TLS after adoption. Removing the Fleet path
+can prune live objects; retain their recovery manifests and the public trust
+anchor before any handoff. A working browser URL does not prove Fleet ownership.

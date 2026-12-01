@@ -81,13 +81,8 @@ disable_scope() {
 # Convert a JSON object to a bash array of --data-urlencode key=value pairs.
 # Outputs null-delimited strings for safe consumption via readarray -d ''.
 json_to_form_args() {
-  local json="$1"
-  local -a args=()
-  while IFS= read -r kv; do
-    args+=("--data-urlencode" "${kv}")
-  done < <(printf '%s' "${json}" \
-    | jq -r 'to_entries[] | select(.key | startswith("_") | not) | "\(.key)=\(.value | tostring)"')
-  printf '%s\0' "${args[@]}"
+  jq -j 'to_entries[] | select(.key | startswith("_") | not) |
+    "--data-urlencode\u0000", "\(.key)=\(.value | tostring)\u0000"' <<< "$1"
 }
 
 # ── Preflight ─────────────────────────────────────────────────────────────────
@@ -117,6 +112,19 @@ SCOPES_JSON=$(jq -ce '
   then . else error("Expected unique named DHCP scopes with boolean enabled values") end
 ' "${GITOPS_DIR}/dhcp/scopes.json") || die "Invalid DHCP scope manifest"
 
+# No client-specific CAPPORT service has been qualified. Do not pass an
+# arbitrary new DHCP feature through scopes/set on the serving guest network.
+jq -e '
+  all(.[] | select(.name == "vlan30-guest-net");
+    all(to_entries[]; (.key | startswith("_")) or
+      ((.key as $k | ["name","enabled","startingAddress","endingAddress",
+          "subnetMask","routerAddress","useThisDnsServer","dnsServers",
+          "ntpServers","ignoreClientIdentifierOption","blockLocallyAdministeredMacAddresses",
+          "leaseTimeDays","leaseTimeHours","leaseTimeMinutes","domainName"] | index($k)) != null
+       and (.value | type == "boolean" or type == "number" or
+         (type == "string" and (test("[[:cntrl:]]") | not))))))' \
+  <<< "${SCOPES_JSON}" >/dev/null || die "Unreviewed guest DHCP field or value; CAPPORT is not qualified"
+
 [[ "${DHCP_ENABLE_ALLOWED}" == "true" || "${DHCP_ENABLE_ALLOWED}" == "false" ]] \
   || die "DHCP_ENABLE_ALLOWED must be true or false"
 if [[ "${DHCP_ENABLE_ALLOWED}" != "true" ]] && \
@@ -137,6 +145,20 @@ printf '%s' "${SCOPE_STATES}" | jq -e --argjson desired "${SCOPES_JSON}" '
 while IFS= read -r name; do
   disable_scope "${name}"
 done < <(printf '%s' "${SCOPES_JSON}" | jq -r '.[] | select(.enabled == false) | .name')
+
+RESERVATIONS_JSON='[]'
+if [[ -f "${GITOPS_DIR}/dhcp-reservations.json" ]]; then
+  RESERVATIONS_JSON=$(jq -ce '
+    if (.scopes | type == "object" and all(.[]; .reservations | type == "array"))
+      and ((.retiredReservations // []) | type == "array") then
+      [.scopes | to_entries[] | (.key | gsub("_"; "-")) as $scope |
+       .value.reservations[] | select(.hardwareAddress != "TBD" and .status == "confirmed") |
+       {scope: $scope, hardwareAddress, ipAddress, hostName, comments: (.comments // "")}]
+    else error("Invalid DHCP reservation structure") end
+  ' "${GITOPS_DIR}/dhcp-reservations.json") || die "Invalid DHCP reservation manifest"
+elif printf '%s' "${SCOPES_JSON}" | jq -e 'any(.[]; .enabled)' > /dev/null; then
+  die "DHCP reservation manifest is required before activation"
+fi
 
 MIGRATION_LEASES='[]'
 if [[ -f "${GITOPS_DIR}/dhcp/migration-leases.json" ]]; then
@@ -183,25 +205,6 @@ log "Syncing ${LAST_SHA:0:8} → ${CURRENT_SHA:0:8}"
 while IFS= read -r name; do
   disable_scope "${name}"
 done < <(printf '%s' "${SCOPES_JSON}" | jq -r '.[].name')
-
-RESERVATIONS_JSON='[]'
-if [[ -f "${GITOPS_DIR}/dhcp-reservations.json" ]]; then
-  RESERVATIONS_JSON=$(jq -ce '[
-    .scopes | to_entries[] |
-    (.key | gsub("_"; "-")) as $scope |
-    .value.reservations[] |
-    select(.hardwareAddress != "TBD" and .status == "confirmed") |
-    {
-      scope: $scope,
-      hardwareAddress: .hardwareAddress,
-      ipAddress: .ipAddress,
-      hostName: .hostName,
-      comments: (.comments // "")
-    }
-  ]' "${GITOPS_DIR}/dhcp-reservations.json") || die "Invalid DHCP reservation manifest"
-elif printf '%s' "${SCOPES_JSON}" | jq -e 'any(.[]; .enabled)' > /dev/null; then
-  die "DHCP reservation manifest is required before activation"
-fi
 
 RESERVATIONS_JSON=$(jq -cn --argjson canonical "${RESERVATIONS_JSON}" \
   --argjson migrations "${MIGRATION_LEASES}" --argjson now "$(date +%s)" '

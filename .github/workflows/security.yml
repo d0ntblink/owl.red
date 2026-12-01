@@ -32,6 +32,31 @@ jobs:
       - name: Reject placeholder/invalid bwSecretId (see docs/issues/007)
         run: bash scripts/check-bitwarden-placeholders.sh
 
+  gwn-bundle:
+    name: GWN trust anchor and bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require only one public X.509 certificate and render from Git
+        shell: bash
+        run: |
+          set -euo pipefail
+          ca=gitops/gwn-manager/backend-ca.crt
+          git ls-files --error-unmatch "$ca" >/dev/null
+          openssl x509 -in "$ca" -outform PEM | cmp - "$ca"
+          openssl verify -CAfile "$ca" "$ca"
+          kubectl kustomize gitops/gwn-manager >/dev/null
+
+  software-inventory:
+    name: Software inventory and report health (offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - run: node --test scripts/software-inventory.test.mjs scripts/software-inventory-status.test.mjs
+
   technitium-sync:
     name: Technitium DHCP lifecycle guard
     runs-on: ubuntu-latest
@@ -73,6 +98,8 @@ jobs:
         run: python -m pip install 'ansible-core==${{ matrix.ansible }}'
       - name: Exercise current rendering and unsafe-input guards
         run: node --test scripts/vyos-config.test.mjs
+      - name: Exercise passive IDS loader-health classifications
+        run: bash scripts/suricata-rule-health.test.sh
 
   renovate-config:
     name: Renovate configuration

@@ -36,7 +36,7 @@
     "enabled": true
   },
   {
-    "_comment": "VLAN 30 - guest WiFi, short leases. DHCP option 114 must be codified with the approved captive portal handoff.",
+    "_comment": "VLAN 30 - guest WiFi, short leases. Do not advertise option 114 until a client-specific CAPPORT API is qualified.",
     "name": "vlan30-guest-net",
     "startingAddress": "10.0.30.100",
     "endingAddress": "10.0.30.199",

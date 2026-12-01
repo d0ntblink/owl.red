@@ -140,6 +140,40 @@ jq -se 'any(.[]; .endpoint == "dhcp/leases/convertToDynamic") and
   || fail 'Expired hold was not made dynamic on an unchanged revision'
 printf 'PASS: expired hold returns to dynamic without a new revision or full sync\n'
 
+for field in genericOptions captivePortal; do
+  setup_case "guest_${field}"
+  jq --arg key "$field" 'map(if .name == "vlan30-guest-net" then .[$key]="unqualified" else . end)' \
+    "${PROJECT_DIR}/gitops/technitium/dhcp/scopes.json" > "${REPO_DIR}/gitops/technitium/dhcp/scopes.json"
+  export DHCP_ENABLE_ALLOWED=true
+  expect_failure
+  grep -q 'Unreviewed guest DHCP field' "${CASE_DIR}/output" || fail 'Guest scope guard was not reached'
+  [[ ! -s "${MOCK_LOG}" ]] || fail 'Unqualified guest option reached the API'
+done
+setup_case serving_guest
+export DHCP_ENABLE_ALLOWED=true
+cp "${PROJECT_DIR}/gitops/technitium/dhcp/scopes.json" "${REPO_DIR}/gitops/technitium/dhcp/scopes.json"
+jq 'map({name,enabled})' "${REPO_DIR}/gitops/technitium/dhcp/scopes.json" > "${MOCK_STATE}"
+run_sync || { cat "${CASE_DIR}/output"; fail 'Current guest scope was rejected'; }
+jq -e 'any(.[]; .name == "vlan30-guest-net" and .enabled)' "${MOCK_STATE}" >/dev/null || fail 'Guest did not return to serving'
+printf 'PASS: serving guest scope accepted; unqualified guest options refused before any API operation\n'
+
+for invalid in missing malformed wrong_shape; do
+  setup_case "serving_bad_registry_${invalid}"
+  export DHCP_ENABLE_ALLOWED=true
+  cp "${PROJECT_DIR}/gitops/technitium/dhcp/scopes.json" "${REPO_DIR}/gitops/technitium/dhcp/scopes.json"
+  jq 'map({name,enabled})' "${REPO_DIR}/gitops/technitium/dhcp/scopes.json" > "${MOCK_STATE}"
+  registry="${REPO_DIR}/gitops/technitium/dhcp-reservations.json"
+  case "$invalid" in
+    missing) rm "$registry" ;;
+    malformed) printf '{' > "$registry" ;;
+    wrong_shape) printf '{"scopes":[]}' > "$registry" ;;
+  esac
+  expect_failure
+  jq -se 'all(.[]; .endpoint == "dhcp/scopes/list")' "${MOCK_LOG}" >/dev/null || fail 'Invalid registry caused API writes'
+  jq -e 'all(.[]; .enabled)' "${MOCK_STATE}" >/dev/null || fail 'A serving scope was disabled'
+done
+printf 'PASS: missing, malformed or wrong-shape reservation manifests cannot quiesce serving scopes\n'
+
 setup_case disabled
 run_sync || { cat "${CASE_DIR}/output"; fail 'Disabled-state sync failed'; }
 jq -e 'all(.[]; .enabled == false)' "${MOCK_STATE}" > /dev/null || fail 'Scope remained enabled'

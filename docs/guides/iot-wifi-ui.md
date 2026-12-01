@@ -4,8 +4,8 @@ Manage IoT Wi-Fi at **https://gwn.owl.red** using the **GWN Manager** login.
 `owl-red-iot` is enabled on the existing AP with the seven-account PPSK group.
 All seven devices have been moved according to the user. The obsolete
 `owl.red-iot-local` and `owl.red-iot-cloud` profiles are deleted; private and
-guest profiles are unchanged. The mixed-VLAN DHCP fault was resolved by the AP
-firmware update; see **Firmware And Acceptance** below and
+guest names, VLANs and credentials are retained. The mixed-VLAN DHCP fault was
+resolved by the AP firmware update; see **Firmware And Acceptance** below and
 [Decision 024](../decisions/024-single-ssid-iot-ppsk.md).
 
 ## Settings
@@ -17,7 +17,7 @@ firmware update; see **Firmware And Acceptance** below and
 | Default VLAN | 40, local-only |
 | Bands | 2.4 GHz and 5 GHz |
 | Security | PPSK without RADIUS; WPA2/AES |
-| Client isolation | Enabled, Radio mode; no Custom MAC exemptions |
+| Client isolation | Enabled, Radio mode (`radio`); no Custom MAC exemptions |
 | Captive portal / MAC-Based RADIUS / Multi-VLAN | Off |
 | Access point | Existing GWN7660E |
 
@@ -35,9 +35,9 @@ MAC addresses can be spoofed and are not strong device identity.
 | `bambu-a1` | `80:65:99:a1:5f:9c` | 40 | Moved; LAN-only operation |
 | `camera-foyer` | `02:7f:f6:05:40:fc` | 40 | Migrated; `10.0.40.12` |
 | `camera-office` | `02:2d:1f:56:ee:b8` | 40 | Migrated; `10.0.40.13` |
-| `merkury-outdoor-plug` | `a0:92:08:50:a5:e4` | 50 | Moved; user-selected internet assignment; LocalTuya unverified |
+| `merkury-outdoor-plug` | `a0:92:08:50:a5:e4` | 40 | Returned local-only after online onboarding; cloud attempts blocked; LocalTuya unverified |
 | `ecobee` | `44:61:32:08:d6:2c` | 50 | Fresh DHCP and public-service session verified |
-| `typhur-air-fryer` | `90:70:69:8e:a1:70` | 50 | Moved; absent from post-upgrade client list; recheck when associated |
+| `typhur-air-fryer` | `90:70:69:8e:a1:70` | 50 | Online at `10.0.50.100`; bidirectional public-service traffic verified |
 
 The Merkury plug is SKU `1DZ64X306MHR`; offline vendor-app and LocalTuya
 operation remain unverified.
@@ -90,8 +90,9 @@ or automatically synchronizes Password Manager with Secrets Manager.
 The [Wi-Fi policy](../../ansible/vars/wifi-networks.yml) retains separate routed
 VLAN 40/50 policies but marks their shared SSID `gwn-manager-ui` owned. The GWN
 API reconciler skips them, preventing shared-PSK overwrites or recreation of
-the old IoT SSIDs. Private and guest reconciliation are unchanged. DHCP/DNS
-remain Technitium-owned; firewall policy remains VyOS-owned.
+the old IoT SSIDs. Private and guest remain API-reconciled; the runner checks
+isolation mode as well as enablement. DHCP/DNS remain Technitium-owned;
+firewall policy remains VyOS-owned.
 
 After device onboarding or a VLAN change, verify MAC/SSID/VLAN in Manager,
 `10.0.40.x` or `10.0.50.x` DHCP addressing, local functions and the intended WAN
@@ -99,11 +100,16 @@ policy. Test peer blocking on the same band and across bands; a checkbox is
 not packet proof. The two migrated cameras passed gateway reachability, local
 HTTP positive controls, bidirectional same-band peer HTTP/ICMP denial and WAN
 HTTP denial. Fresh DHCP was observed on both VLANs after the firmware update;
-cross-band isolation remains untested.
+representative bidirectional VLAN 40 cross-band isolation subsequently passed.
+The stored isolation value `0` allowed a 5 GHz client to reach the 2.4 GHz
+cameras. Setting the supported `radio` value blocked the qualified peer probes
+while DNS, camera-local HTTP and gateway-to-test-client controls passed.
+Actual BSSIDs/bands were checked around the probes; temporary test access was
+removed. Guest isolation also uses `radio`, but broader VLAN 50/guest cross-band
+coverage remains separate qualification.
 GWN client history can retain the previous SSID; camera-native association
 readback is the stronger evidence for those moves. Do not globally disable
-isolation for onboarding. Existing
-private/guest SSIDs and management networking are outside this workflow.
+isolation or change private/guest networking as an onboarding workaround.
 
 ## Firmware And Acceptance
 
@@ -115,9 +121,11 @@ only moved the failure; changing DHCP/firewall policy was not the solution.
 The upgrade restored fresh leases on both VLANs while common VLAN 40,
 passwords, explicit account VLANs and isolation stayed unchanged. Ecobee's
 VLAN 50 public-service connection and both cameras' local-only policy passed.
-Typhur and Merkury were not associated during final inspection; verify their
-addresses and functions when they reconnect. Do not infer current addresses
-from retained leases or stale controller client history.
+Typhur subsequently verified online at `10.0.50.100` with bidirectional
+public-service traffic. Merkury returned to VLAN 40 at
+`10.0.40.100`; its new cloud TCP attempts were observed on VLAN 40 without WAN
+egress. Its retained onboarding session from `10.0.50.102` was cleared. Do not
+infer current addresses from retained leases or stale controller client history.
 
 For firmware work, retain wired management, private configuration preimages
 and a verified model-specific image. Use the versioned HTTPS image path and
@@ -131,7 +139,7 @@ simple downgrade. No failed forwarding experiment is retained in production.
 |------|------------------------------|
 | Add a device | Add an account with the shared phrase, one-client limit, verified MAC binding and VLAN 40 by default. Update the inventory, local CSV and encrypted copy. |
 | Allow internet | Change only that device's PPSK VLAN to 50 after reviewing the need. Reconnect it so VLAN/DHCP state updates; align any reservation/DNS changes through Technitium IaC, not Manager DHCP. |
-| Remove internet | Change its key's VLAN to 40 and reconnect. Verify old cloud-VLAN connectivity no longer works; saved UI settings alone do not revoke an existing session. |
+| Remove internet | Record the device's old IP/MAC, change its PPSK VLAN to 40 and reconnect. Confirm its actual VLAN 40 address, then clear only its verified old-IP connection-tracking state if present. Verify new WAN attempts are denied; never flush the router's whole connection table. |
 | Rotate shared phrase | Update both Bitwarden stores, all PPSK accounts and the private CSV, then reconnect all affected devices. Verify the old phrase no longer authenticates; a shared phrase loses independent per-device password rotation. |
 | Replace a device | Revoke the old account and add the replacement's verified MAC. Update inventory, allocation source and both CSV forms. |
 | Remove a device | Remove/revoke its PPSK and disconnect any existing session using the available client control. Check it cannot rejoin; retire its DHCP/DNS allocation through the owning IaC lane. |
@@ -139,3 +147,8 @@ simple downgrade. No failed forwarding experiment is retained in production.
 | Backup/recovery | Use the controller's supported backup/export UI. Treat PPSK exports as secrets; store protected copies outside Git. Restore testing is a separate maintenance operation. |
 
 Guest session length and consent remain openNDS-owned, separate from this guide.
+
+A phone on mobile data can still show cached cloud status or use a local
+Bluetooth path on supported devices. For a cloud-only check, disable Wi-Fi and
+Bluetooth and refresh the app. A cached online badge is not proof of working
+remote control; do not toggle a connected load unless safe.

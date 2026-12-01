@@ -211,6 +211,7 @@ resource "talos_machine_configuration_apply" "control_planes" {
 
   config_patches = [
     file("${path.module}/../../../talos/patches/longhorn.yaml"),
+    file("${path.module}/../../../talos/patches/time.yaml"),
     yamlencode({
       machine = {
         nodeLabels = {
@@ -250,6 +251,7 @@ resource "talos_machine_configuration_apply" "workers" {
 
   config_patches = [
     file("${path.module}/../../../talos/patches/longhorn.yaml"),
+    file("${path.module}/../../../talos/patches/time.yaml"),
     yamlencode({
       machine = {
         nodeLabels = {

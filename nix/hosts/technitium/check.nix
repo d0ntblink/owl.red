@@ -13,14 +13,18 @@ let
   failedAssertions = builtins.filter (item: !item.assertion) config.assertions;
   scopes = builtins.fromJSON (builtins.readFile ../../../gitops/technitium/dhcp/scopes.json);
   activationAllowed = config.systemd.services.technitium-sync.environment.DHCP_ENABLE_ALLOWED == "true";
+  guests = builtins.filter (scope: scope.name == "vlan30-guest-net") scopes;
 in
 assert pkgs.lib.assertMsg (failedAssertions == [ ])
   (pkgs.lib.concatStringsSep "\n" (map (item: item.message) failedAssertions));
 assert pkgs.lib.assertMsg
   (activationAllowed || builtins.all (scope: scope.enabled == false) scopes)
   "Enabled DHCP intent requires the separately approved host activation policy";
-assert pkgs.lib.assertMsg (builtins.all (scope: scope.name != "vlan30-guest-net" || !scope.enabled) scopes)
-  "Guest DHCP remains disabled until the separate captive portal milestone";
+assert pkgs.lib.assertMsg
+  (builtins.length guests == 1 && (let guest = builtins.head guests; in
+    guest.routerAddress == "10.0.30.1" && guest.dnsServers == "10.0.30.30"
+    && guest.ntpServers == "10.0.30.1" && !guest.useThisDnsServer))
+  "VLAN 30 must keep its separate guest gateway/time server and Technitium DNS";
 assert pkgs.lib.assertMsg
   (!(builtins.elem 22 config.networking.firewall.allowedTCPPorts)
     && !(builtins.elem 5380 config.networking.firewall.allowedTCPPorts)

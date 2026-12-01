@@ -1064,6 +1064,50 @@ LAN `/24`, VLAN routing or DNS/DHCP authority handoff. Router LAN remains
 `.1/16`; broader interface changes still need their own current configuration
 export/recovery and explicit scope.
 
+## Follow-up: Software Inventory And Threat Protection
+
+**2026-11-30 20:19 CST (02:19 UTC Dec 1).** Read-only controller observation:
+the documented hourly user timer was active; its last service result was success
+(exit 0). All three private reports had mode `0600`. The [report check](../guides/software-inventory.md#check-report-freshness-and-coverage)
+returned `fresh`, age 438 seconds. This is one snapshot, not an uptime claim.
+
+| Observed running containers | Immutable image digests | SBOM outcomes | Platforms |
+|---|---|---|---|
+| 144 Kubernetes + 4 NAS; 0 unresolved | 59 | 58 cached, 1 scanned in the recorded refresh; 0 pending, failed or empty; 21,287 component records | 4 Kubernetes nodes, 6 Proxmox hosts, 1 NAS |
+
+**Accept:** a local read-only freshness and coverage signal for the current
+inventory/feed pair. **Do not accept:** always-on reconciliation, independent
+alerting or CVE applicability. The producer uses the controller kubeconfig and
+root SSH for NAS/Proxmox; moving these credentials into a Pod is not a handoff.
+First qualify a dedicated Pod/node reader without Secret, exec or write access,
+restricted remote version projections without a general root shell or Docker
+socket, and private persistent digest storage. Pod list permission still
+exposes full Pod specs to the reader; retain only projected inventory fields.
+Compare coverage in parallel
+over 15-minute cycles, including a failed/missed run and stale alert delivery,
+before retiring the hourly fallback. The report check itself does not run on a
+schedule. Firmware, endpoints and runtime changes are outside its scope.
+
+**Later roadmap triage.** A read-only count across Deployments, DaemonSets,
+StatefulSets and CronJobs found 52 objects: no inventory/SBOM-named CronJob and
+no Wazuh, CrowdSec, Suricata/Zeek/Security Onion or common log UI/backend name
+matches. Names are supporting evidence only; they cannot rule out differently
+named or external services. No event payloads, private logs or SBOMs inspected.
+
+| Capability | Evidence now | Still needed for acceptance |
+|---|---|---|
+| Personal vulnerability feed | PURLs, versions and **unreviewed** CPE candidates are inputs, not advisories. | Evaluate maintained SBOM analysis; refresh intelligence independently of image changes. Show a vendor/backport-aware match reviewed against deployed assets, deduplicated notification and fix/retirement handling. |
+| Suricata | Passive native service active, but the [live engine counters](../../vyos/README.md#passive-ids-check-the-running-rule-engine) on November 30 reported **0 loaded / 0 failed / 0 skipped**. The syslog output in the template does not prove alert coverage. | Verify maintained rules on the pin, resource/retention bounds and an approved benign alert reaching a query-only view. No inline IPS claim; blocking needs separate performance, false-positive, failure and rollback tests. |
+| Wazuh | No named cluster workload in the sample; Talos is immutable, VyOS an appliance. | Evaluate supported endpoints or remote logs; measure agent impact, server/indexer/dashboard cost and retention. Deduplicate with feed alerts. No appliance agent or SIEM enforcement assumed. |
+| CrowdSec | The pin has native remote groups, not a bundled Security Engine; [ADR 022](../decisions/022-vyos-router-replacement.md) describes external LAPI/mirror as a candidate. | Prove private acquisition, parser decisions, admin exclusions, expiry/revocation and stale-cache behavior on outage before choosing one enforcement owner. |
+| DNS and IP reputation | ADR 022 separates Technitium domain lists from VyOS IP/CIDR groups. Neither policy intent nor remote-group support proves active lists. | Review source/licensing, overlap, IPv4/IPv6 direction, exceptions, bad/empty/stale updates and rollback for selected lists (including DROP/FireHOL); no activation. |
+| Searchable diagnostics | Local default-deny and EVE logging declarations, not a demonstrated retained/searchable event path. | Compare existing backends first; prove time, addresses, ports, protocol, interface, rule and verdict filters, distinguishing firewall drops from IDS alerts, with query-only access and local fallback. |
+| Application/category controls | Firewall, DNS and passive IDS are not application-aware inline DPI. | Identify an unmet policy on a real traffic path after qualifying those layers; no unsupported engine, second inline gateway or TLS interception. |
+| Zeek / Security Onion | Router capture cannot establish same-VLAN coverage; the [downstream rack switch](../decisions/023-mokerlink-poe-rack-switch.md) is unmanaged. | Only evaluate for an unmet forensics need; verify actual mirror visibility, encrypted-traffic limits, sensor capacity, privacy and retention. |
+
+No collector run, scan, rule update, deployment, notification or enforcement
+change was part of this check.
+
 ## Suggested Next Work
 
 Current sequencing and acceptance criteria live in the

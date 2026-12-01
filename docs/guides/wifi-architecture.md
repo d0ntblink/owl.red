@@ -8,26 +8,33 @@ The Grandstream GWN7660E is managed by production GWN Manager, device MAC
 `ec:74:d7:b3:3e:ba`. Native AP Status verified firmware `1.0.27.20` after the
 IoT DHCP correction. The three accepted SSIDs are configured on both 2.4 and
 5 GHz. Keep names and VLAN/security policy consistent across bands; measured
-coverage, throughput and cross-band isolation remain separate qualifications.
+coverage and throughput remain separate qualifications. Representative VLAN 40
+cross-band isolation passed as recorded in
+[Decision 024](../decisions/024-single-ssid-iot-ppsk.md).
 
-The owner confirms the installed path: **CSS326 port 22 -> MokerLink uplink 10
--> MokerLink PoE port 4 -> GWN7660E NET/POE**. The MokerLink POE-G083GS supplies
-power directly; no separate injector is used. Preserve port 22's existing native
-management/client path. The owner confirmed the MokerLink DIP is in **Extend**
+The owner confirms the installed path: **CSS326 port 22 -> unmanaged switch**,
+branching to the **laptop** and the **cabinet MokerLink POE-G083GS uplink 10**.
+The AP path continues **MokerLink PoE port 4 -> GWN7660E NET/POE**. The MokerLink
+supplies power directly; no separate injector is used. Port 22 is a shared
+hybrid uplink, not a dedicated laptop access or recovery port. Preserve its
+native management/client path and required tags; the upstream CSS326 cannot
+assign different VLAN permissions to these downstream branches through the
+unmanaged switch. The owner confirmed the MokerLink DIP is in **Extend**
 on 2026-10-27; leave it unchanged pending a specific need and controlled test.
 CSS326 port 22 now retains native management and carries tagged VLANs
 20/30/40/50; existing VLAN members and per-port native settings were preserved
 and read back. Private and guest service through the installed path are
 phone-confirmed. Exact link speed, Extend-mode performance, broader IoT
-integration checks and cross-band client-isolation testing remain follow-ups.
+integration checks and broader VLAN 50/guest cross-band isolation remain
+follow-ups.
 
 ### VLAN Audit And Port Cleanup
 
-Manager readback confirms all four SSIDs have VLAN tagging enabled: private
-`20`, guest `30`, local IoT `40`, cloud IoT `50`, on both bands. The AP bridges
-clients without NAT; untrusted SSIDs retain client isolation. Manager's portal
-is disabled because openNDS owns guest enforcement. The enabled, untagged wizard
-SSID `GWN Manager` was archived privately and deleted; only the four intended
+Manager readback confirms three tagged SSIDs on both bands: private VLAN `20`,
+guest VLAN `30` and IoT common VLAN `40` with per-account VLAN `40`/`50`.
+The AP bridges clients without NAT; untrusted SSIDs retain client isolation.
+Manager's portal is disabled because openNDS owns guest enforcement. The enabled, untagged wizard
+SSID `GWN Manager` was archived privately and deleted; only the three intended
 tagged profiles remain.
 
 The infrastructure subnet `10.0.10.0/24` currently travels **untagged with
@@ -45,12 +52,36 @@ fields, and passed an idempotent repeat. Recovery is under controller-local
 `wifi_switch_phase=rollback` through the approved switch playbook to restore
 that exact preimage, after reviewing the intended effect of re-enabling ports.
 
-**Functional trunks are not complete ingress isolation.** Remaining enabled
-ports still use Optional/Any/PVID 1. Optional mode does not reject unknown VLANs,
-and lacks Strict mode's ingress membership checks. Before hardening, declare
+Dedicated native endpoint ports **14 (`ipmi.storage`)** and **16 (`pdu.owl.red`)**
+use **Only Untagged / Optional / PVID 1**, with Force VLAN ID off. The bounded
+change altered only their receive filters. Full configuration readback and
+source-bound wired access to switch, IPMI and PDU management passed; injected-tag
+packet tests on the actual endpoint ports remain unperformed. No power action,
+global VLAN-table change or trunk change was made.
+
+The [bounded switch playbook](../../ansible/playbooks/swos-ap.yml) supports
+`ingress-plan`, `ingress-apply` and `ingress-rollback` using the same private
+recovery directory and runtime Bitwarden credential. These phases reconcile
+only the two endpoint policies in the
+[switch source](../../ansible/switch_configs/css326.yml), reject unrelated drift
+and verify each write before proceeding. Rollback restores the exact preimage,
+including a partially applied two-port operation. Undo later switch transactions
+before using an older preimage; never force a stale restore. These phases do not
+enable Strict or replace a broader ingress-hardening plan.
+
+CP1 port **2** no longer belongs to VLAN 20. The hypervisor, Talos VM and running
+container were checked for host- and guest-managed VLAN interfaces; no VLAN 20
+consumer was present. Removing only that membership retained native host/guest
+reachability and private Wi-Fi DNS/gateway access. Client VLANs 20/30/40/50 now
+have members **22/24/25**. Port 2 still uses Optional/Any/PVID 1; removing an
+egress membership alone is not Strict ingress filtering.
+
+**Functional trunks are not complete ingress isolation.** Other enabled ports
+still use Optional/Any/PVID 1. Optional mode does not reject unknown VLANs,
+and lacks Strict mode's ingress membership checks. Before enabling Strict, declare
 native VLAN 1 membership and recovery access, retain hybrid native/tagged trunks,
-and classify access ports to reject client-supplied tags. Review retained CP1
-port `2` membership in VLAN 20. Do not blanket-change PVIDs to 10 or enable Strict
+and classify remaining access ports to reject client-supplied tags. Do not
+blanket-change PVIDs to 10 or enable Strict
 without the native membership plan. The unmanaged MokerLink cannot enforce
 per-endpoint tag permissions on its shared uplink.
 
@@ -167,8 +198,8 @@ a claim made by SSID read-back.
 The [controller root](../../terraform/proxmox/gwn-manager/README.md) documents
 the pinned NixOS package, lifecycle and recovery boundaries. Private controller
 preimages are not independent backups. Restore testing, backend certificate
-renewal, controller-outage behaviour, cross-band isolation and measured RF/link
-performance remain explicit follow-ups. No unrelated guest lifecycle, router
+renewal, controller-outage behaviour, broader isolation coverage and measured
+RF/link performance remain explicit follow-ups. No unrelated guest lifecycle, router
 policy, workstation routes or DNS settings were changed for this deployment.
 
 ### Captive Portal Decision
@@ -213,9 +244,11 @@ The API reconciler skips the UI-owned IoT profile; it continues to manage
 private and guest SSIDs. VLAN 40/50 routing, DHCP/DNS and firewall ownership
 are unchanged.
 
-Radio isolation is intended to block wireless peers, including peers sharing
-a VLAN. Router rules cannot block traffic switched within a subnet. Custom MAC
-isolation exemptions are not pair-specific ACLs; keep peers blocked unless an
+Guest and IoT use the supported isolation mode `radio`; the numeric string `0`
+is not a valid selection in the installed controller. Representative
+bidirectional VLAN 40 cross-band isolation passed with positive controls and
+actual BSSID/band checks. Router rules cannot block traffic switched within a
+subnet. Custom MAC isolation exemptions are not pair-specific ACLs; keep peers blocked unless an
 exception has been qualified. Controller configuration completion does not
 independently prove per-device VLAN selection or same/cross-band packet isolation.
 
@@ -225,12 +258,13 @@ independently prove per-device VLAN selection or same/cross-band packet isolatio
 flowchart LR
     Internet[Internet / ISP] --- VyOS[VyOS VM 103\nPhysical WAN and LAN]
     VyOS --- Switch[CSS326 switch\nNative management + tagged client VLANs]
-    Switch ---|Port 22 to uplink 10| PoE[MokerLink POE-G083GS\nExtend mode]
+    Switch ---|Port 22| Fanout[Unmanaged switch]
+    Fanout --- Laptop[Wired controller]
+    Fanout ---|Uplink 10| PoE[MokerLink POE-G083GS\nExtend mode]
     PoE ---|PoE port 4| AP[GWN7660E\nap.owl.red / 10.0.10.107]
     AP --- Private[owl.red\n2.4 and 5 GHz / VLAN 20]
     AP --- Guest[silence of the lans\n2.4 and 5 GHz / VLAN 30]
-    AP --- Local[owl.red-iot-local\n2.4 and 5 GHz / VLAN 40]
-    AP --- Cloud[owl.red-iot-cloud\n2.4 and 5 GHz / VLAN 50]
+    AP --- IoT[owl-red-iot\n2.4 and 5 GHz / PPSK VLAN 40 or 50]
     Switch --- DNS[Technitium LXC 200\nDHCP + DNS on every VLAN]
     Switch --- PVE[Proxmox vmbr0v30]
     PVE --- Gateway[Debian openNDS VM 104\nGuest 10.0.30.1]

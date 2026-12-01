@@ -2,10 +2,10 @@
 
 The network-owned VLAN milestone is accepted. These onsite tasks remain pending
 by owner choice; they are not claimed by the wired, DHCP or dual-stack tests.
-Management stays native/untagged, operator switch port 22 stays unchanged, and
-guest Wi-Fi is now active on 2.4 GHz behind the separate openNDS gateway.
-Private Wi-Fi is 5 GHz only under the approved three-BSS radio0 allocation;
-local/cloud IoT band availability is otherwise unchanged.
+Management stays native/untagged. The laptop shares CSS326 port 22 with the AP
+path; it is not an independent recovery port. GWN Manager serves three
+SSIDs on both bands. Use [the current Wi-Fi policy](wifi-architecture.md)
+and [IoT PPSK account mapping](iot-wifi-ui.md), not the retired AP profiles.
 
 ## Accepted Baseline
 
@@ -24,8 +24,8 @@ The router's `.1` DNS endpoint remains a compatibility proxy through Technitium.
 
 ## Move Devices Individually
 
-Use the existing Bitwarden `owl-red-wifi-*` login-password fields. No password
-change is required. Do not repeat the accepted private/cloud key tests or reset
+Use the existing Bitwarden `owl-red-wifi-*` credentials. No password
+change is required. Do not repeat the accepted key tests or reset
 Windows adapters, metrics or DNS overrides as a migration shortcut.
 
 | Device | Target SSID / VLAN | Target address / status |
@@ -34,12 +34,12 @@ Windows adapters, metrics or DNS overrides as a migration shortcut.
 | LG phone / `paranoid-android.owl.red` | `owl.red`, 20 | `10.0.20.11`; verify per-SSID MAC when moving |
 | Bedside tablet | `owl.red`, 20 | Planned `10.0.20.12`; confirm target-SSID MAC before reservation |
 | Work laptop `KAM1WL102916` | `owl.red`, 20 | Dynamic only, no permanent fixed lease |
-| Ecobee | `owl.red-iot-cloud`, 50 | Existing canonical reservation; actual move pending |
+| Ecobee | `owl-red-iot`, 50 | Fresh DHCP and vendor connectivity verified; HA pairing separate |
 | Shield | `owl.red`, 20 | `10.0.20.100`; owner moved Wi-Fi and private lease verified; playback is an onsite check |
-| Canon printer | `owl.red-iot-local`, 40 | Canonical reservation; verify printing locally |
-| Bambu printer | `owl.red-iot-local`, 40 | Join/onboard locally; report exact required flows before adding exceptions |
-| WUUK foyer camera | `owl.red-iot-local`, 40 | `10.0.40.12`; verify local stream/control without internet |
-| WUUK office camera | `owl.red-iot-local`, 40 | `10.0.40.13`; verify local stream/control without internet |
+| Canon printer | `owl-red-iot`, 40 | Fresh DHCP verified; verify printing locally |
+| Bambu printer | `owl-red-iot`, 40 | Fresh DHCP verified; qualify LAN-only operation |
+| WUUK foyer camera | `owl-red-iot`, 40 | `10.0.40.12`; verify stream/integration when powered |
+| WUUK office camera | `owl-red-iot`, 40 | `10.0.40.13`; verify stream/integration when powered |
 
 For each move, record the actual SSID MAC, address/mask, gateway, VLAN-local DNS,
 IPv6 addresses and required application result. Change only that device's Wi-Fi
@@ -57,30 +57,11 @@ on ports 53/853 is denied in both families; arbitrary DoH over 443 is not blocke
 
 ## Home Assistant Device Batch
 
-Move these devices one at a time. Local and cloud IoT are 2.4 GHz only;
-the extra cloud-IoT 5 GHz BSS was retired. Use the existing Bitwarden Wi-Fi credentials.
-The Shield now uses private 5 GHz; IoT retains its existing 2.4 GHz SSIDs and VLANs.
-Leave addressing on DHCP so the canonical
-reservations supply the intended addresses rather than setting static IPs on
-the devices.
-
-- [x] Canon printer (`Canon1c2258`): moved to `owl.red-iot-local`, VLAN 40;
-	verified `10.0.40.10` / `printer.owl.red` and authorized 2.4 GHz association.
-	Local printing and the exact model's HA integration still need verification.
-- [x] Bambu Lab A1: moved to `owl.red-iot-local`, VLAN 40; verified
-	`10.0.40.11` / `bambu.owl.red` and authorized 2.4 GHz association.
-	Verify LAN-only operation separately; this SSID has no internet, so
-	cloud-dependent Bambu features will not work. Keep the LAN access code private.
-- [x] Ecobee thermostat: moved to `owl.red-iot-cloud`, VLAN 50; verified
-	`10.0.50.10` / `ecobee.owl.red` and authorized 2.4 GHz association.
-	Normal thermostat operation and vendor connectivity remain separate checks.
-	Keep its pairing code private; HA pairing is not completed by the SSID move.
-- [x] WUUK Y0510 foyer camera: join `owl.red-iot-local`, VLAN 40; verified
-	`10.0.40.12` / `wuuk-ptz-foyer.owl.red`. Keep the existing firmware and
-	credentials; web and RTSP listeners verified; HA pairing remains pending.
-- [x] WUUK Y0510 office camera: join `owl.red-iot-local`, VLAN 40; verified
-	`10.0.40.13` / `wuuk-ptz-office.owl.red`. Keep the existing firmware and
-	credentials; web and RTSP listeners verified; HA pairing remains pending.
+Keep addressing on DHCP. The account selects the VLAN, not the radio band
+or a separate local/cloud SSID. Confirm the application action separately:
+print a page, verify a Bambu LAN-only operation, pair the thermostat, or
+view the intended camera stream. Do not re-onboard working devices to test
+them, publish pairing codes, or equate an association with a working integration.
 
 Camera Wi-Fi is managed through the [Thingino Ansible lane](thingino-cameras.md).
 
@@ -102,18 +83,38 @@ SSID as an IoT workaround.
 
 - [ ] Measure the weakest normal-use locations and each camera/printer position.
 - [ ] Record exterior spill from an accessible location outside the apartment.
-- [ ] Keep accepted effective limits 8 dBm at 2.4 GHz and 12 dBm at 5 GHz unless measurements justify a reviewed change.
+- [ ] Record the Grandstream's actual power, channel, band and BSSID with each measurement; do not transfer the retired AP's power limits.
 - [ ] Record additional client types; one successful client is not a coverage survey.
 
 The 900-sq-ft area and power caps do not guarantee an RF boundary at the walls.
 
 ## Future Physical Network Changes
 
+The November 30 authenticated SwOS 2.18 readback had **no VLAN 1 table row**.
+VLANs 20/30/40/50 had exactly ports 22/24/25; the legacy tagged VLAN 10 row
+was only on disabled port 5. All enabled ports had native PVID 1 and Optional
+filtering. Ports 14/16 received only untagged traffic; the rest received Any.
+Windows selected wired Ethernet for the switch, but that path is downstream
+of shared port 22, not a second way into the switch.
+
+| Port(s) | Classification for the next physical check |
+|---|---|
+| 2/4/6/8 | Native compute candidates. No host VLAN interfaces, Proxmox guest NIC tag/trunk settings or Talos VLAN links observed. Preserve until physical and guest requirements are confirmed. |
+| 10/12 | Storage-host management bond members. No host VLAN links observed; preserve the pair and test failover separately. |
+| 14/16 | Dedicated IPMI/PDU; retain the existing untagged receive policy and management reachability. |
+| 22/24/25 | Hybrid native + client trunks. The edge host actually has VLAN interfaces for all four client networks. Do not convert these to access ports. |
+| 23/26 | WAN-labelled port with no active link / live NAS uplink. Do not include either on a guessed native membership list. |
+
+This classifies dependencies, not an apply-ready membership table. Keep the
+disabled ports disabled. First identify and test an **independent** native
+recovery path and save the switch preimage. Only then review a single port's
+membership and inverse; keep the management path unchanged throughout.
+
 - [ ] Test a spare wired recovery client/port before switch filtering or management tagging. CSS326 has no serial console; reset is last resort.
 - [ ] Verify actual patching and any remaining BMC/PDU/static-appliance masks before moving their paths.
 - [ ] Assign wired access-port PVIDs only in a reviewed, physically verified batch; never infer them from a port label.
-- [ ] Keep the accepted AP LAN4 native recovery port and switch operator port 22 unchanged until a separately approved recovery-backed migration.
+- [ ] Preserve hybrid trunks 22/24/25. Verify a separate wired client on a physically identified CSS326 port can log into the switch without going via port 22 or Wi-Fi. A link light, a port label or the retired AP's LAN4 does not prove recovery.
 - [ ] Plan tagged management VLAN 10 independently; native management is the accepted current design, not a failed migration.
-- [x] Activate guest DHCP/SSID with the separate off-AP gateway after genuine DHCP, HTTPS consent/native Authmon, established revocation and private/IPv6 denial acceptance; guest is 2.4 GHz only.
+- [x] Activate guest DHCP/SSID with the separate off-AP gateway after genuine DHCP, HTTPS consent/native Authmon, established revocation and private/IPv6 denial acceptance. The guest profile is now enabled on both bands; reconnect consent and cross-band isolation are separate tests.
 
 No physical task above is automatically completed by the infrastructure evidence.

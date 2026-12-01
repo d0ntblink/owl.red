@@ -79,25 +79,20 @@ Reference: [storage design and procedures](docs/guides/shared-storage.md).
 
 Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/guides/wifi-architecture.md).
 
-- [ ] Harden CSS326 VLAN ingress: declare native VLAN 1 membership and a recovery
-  path before Strict filtering, preserve hybrid trunks 22/24/25, classify access
-  ports and reject injected tags. Review retained CP1 port 2 membership in VLAN 20;
-  the unmanaged MokerLink cannot enforce per-endpoint VLAN permissions.
-- [ ] Recheck Typhur/Merkury on `owl-red-iot` when associated and qualify
-  cross-band isolation. [Decision 024](docs/decisions/024-single-ssid-iot-ppsk.md)
-  records the firmware correction and bounded network acceptance.
-- [ ] Soak AP stability and test controller-outage recovery, cross-band client
-  isolation, broader IoT integrations and measured MokerLink Extend-mode speed.
+- [ ] Finish CSS326 VLAN ingress hardening: declare native VLAN 1 membership and
+  a recovery path before Strict filtering, preserve hybrid trunks 22/24/25,
+  classify remaining access ports and packet-test rejection of injected tags.
+  The unmanaged MokerLink cannot enforce per-endpoint VLAN permissions.
+- [ ] Qualify Merkury's offline/local control after onboarding.
+  [Decision 024](docs/decisions/024-single-ssid-iot-ppsk.md) records the firmware
+  and isolation corrections with bounded network acceptance.
+- [ ] Soak AP stability and test controller-outage recovery, broader VLAN 50/guest
+  cross-band isolation, IoT integrations and measured MokerLink Extend-mode speed.
 - [ ] Complete the [device migration and physical checks](docs/guides/vlan-client-migration.md):
   target-SSID tablet identity, remaining client placement, RF coverage,
   static-appliance addressing and protected recovery/access ports.
 - [ ] Add narrowly scoped device-specific and multicast policies where required;
   verify required media, printing and discovery flows without broad management access.
-- [ ] Implement and qualify guest casting to the Shield only, for internet and
-  local media after portal consent. Restrict discovery and verified control/media
-  flows through openNDS and VyOS; deny unrelated Shield services and every other
-  private destination. Keep the TV offline. No application-name restriction is
-  required; Cast playback controls remain part of the permitted protocol.
 - [ ] Complete an RF/coverage walk and broader handset captive-browser checks.
   The owner-confirmed browser login and automated guest acceptance already passed;
   these do not establish coverage, roaming or universal handset compatibility.
@@ -111,39 +106,40 @@ Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/gu
   is proven.
 - [ ] Qualify GWN Manager backup/restore and backend certificate renewal; rotate
   temporary bootstrap credentials through the established secret store.
-- [ ] Publish the reviewed controller/ingress sources and reconcile the active
-  Fleet GitRepo path; local deployment alone is not automatic GitOps ownership.
+- [ ] Publish the GWN public trust-anchor fix under the DNS/DHCP publication
+  guard, then reconcile the active Fleet path and verify adoption. The
+  [current served revision cannot render the bundle](terraform/proxmox/gwn-manager/README.md#recovery-and-publication);
+  local ingress health alone does not establish GitOps ownership.
 - [ ] Confirm cancellation/refund of the earlier GWN7665 order.
 - [ ] Extend the existing Tailscale setup with reviewed management routing,
   access rules and split DNS; verify access from outside the home network.
-- [ ] Standardize client NTP configuration on the router through each system's
-  configuration lane and verify synchronization.
+- [ ] Qualify the guest gateway's upstream NTP path without widening guest
+  access, then verify remaining appliance/DHCP clients select their advertised
+  authority. [Proxmox](docs/guides/proxmox-node-upgrades.md#change-only-the-proxmox-clock-source),
+  [Talos](docs/guides/proxmox-terraform.md#talos-time-source) and Unraid have
+  been verified separately; DHCP option 42 is not evidence of client use.
 
 ## Identity And Observability
 
-- [ ] Evaluate authentik for internal SSO, MFA/passkeys and application access:
-  prefer supported native OIDC/SAML integrations, use Traefik forward authentication
-  only where appropriate, and preserve native API/client authentication. Define
-  its relationship with Cloudflare Access and retain tested local recovery logins
-  so an identity-provider outage cannot lock out infrastructure administration.
-- [ ] Plan Prometheus and Alertmanager for infrastructure/service metrics and
-  alerts, with Grafana dashboards. Choose supported exporters for Proxmox,
-  Kubernetes/Talos, VyOS, Unraid and applications; define scrape permissions,
-  capacity, retention and actionable alerts before rollout. Keep dashboards
-  query-only and distinguish missing/stale telemetry from healthy services.
-- [ ] Evaluate ELK (Elasticsearch, Logstash and Kibana) against Grafana Loki for
-  central log search, parsing and retention. Measure expected ingestion/storage,
-  query needs, resource use and recovery; select a primary general-log backend
-  rather than deploy overlapping stacks by default. Assess Wazuh's separate
-  indexer/dashboard requirements before adding another search backend.
+- [ ] Qualify the [authentik pilot](gitops/traefik/README.md#internal-sso-evaluation-not-deployed):
+  prove native clients/API access, MFA/passkeys and fresh local recovery logins
+  with the IdP unavailable before gating any service. Keep Cloudflare Access
+  separate from LAN recovery.
+- [ ] Validate the [Prometheus/Alertmanager/Grafana plan](docs/guides/observability.md):
+  prove least-privilege scrapes, peak resource/retention budgets, missing-data
+  behavior and alert delivery/recovery before rollout.
+- [ ] Measure seven representative days of log ingestion and qualify queries,
+  costs and restore of the [preferred Loki design versus ELK](docs/guides/observability.md#general-logs-loki-or-elk).
+  Budget Wazuh's indexer separately; do not deploy parallel general-log stacks.
 
 ## Threat Protection
 
 - [ ] Replace the WSL-dependent software-inventory timer with an always-on,
   Fleet-managed Kubernetes CronJob: compare observed deployed identities every
   15 minutes, reuse digest-keyed SBOMs and scan only new/changed identities.
-  Use scoped Kubernetes RBAC and dedicated restricted NAS/Proxmox collection
-  access, not an administrator kubeconfig or general controller SSH key. Add
+  Integrate the [qualified list-only Kubernetes reader](gitops/software-inventory/reader.yaml)
+  and dedicated restricted NAS/Proxmox collection access, not an administrator
+  kubeconfig or general controller SSH key. Add
   deployment-triggered refreshes where useful, retaining periodic reconciliation,
   freshness/failure alerts and a verified handoff before disabling the WSL timer.
 
@@ -155,7 +151,9 @@ Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/gu
   vulnerability intelligence independently of commits/deployments so newly
   disclosed issues in unchanged software are not missed. Evaluate maintained
   SBOM analysis such as Grype/Trivy or Dependency-Track before custom matching.
-- [ ] Qualify Suricata rule updates, resource limits and retention; prove a
+- [ ] Qualify Suricata rule updates on the pin: the [live loader check](vyos/README.md#passive-ids-check-the-running-rule-engine)
+  found **zero rules loaded**. The [pinned engine passed an offline alert/control test](vyos/README.md#offline-alert-acceptance).
+  Qualify production resource limits and retention; prove a
   controlled alert reaches a useful read-only diagnostics view on the pinned
   VyOS build. Start with passive IDS; native service availability does not prove
   working rules or inline IPS. Any blocking path needs separate support,

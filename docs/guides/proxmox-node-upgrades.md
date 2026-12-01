@@ -13,6 +13,32 @@ Applies to all `proxmox_hosts` inventory group: `edge_pve`, `storage_pve`, `cp1_
 
 ## Commands
 
+### Change only the Proxmox clock source
+
+The [dedicated Ansible play](../../ansible/playbooks/proxmox-ntp.yml) does not
+run the upgrade/baseline roles. All six hosts previously selected public
+peers; on November 30 all six selected the sole LAN source `10.0.10.1` and
+passed `chronyc waitsync`. CP1 first passed both apply and rollback to its
+original pool. A repeat on all six made zero changes. Unraid independently
+reported the router as its selected peer; do not use this play on the NAS.
+
+```bash
+cd ~/owl.red/ansible
+../.venv/bin/ansible-playbook playbooks/proxmox-ntp.yml --check --limit cp1_pve
+# Only for a reviewed change; choose the specific host and phase:
+../.venv/bin/ansible-playbook playbooks/proxmox-ntp.yml --limit cp1_pve -e ntp_phase=apply
+../.venv/bin/ansible-playbook playbooks/proxmox-ntp.yml --limit cp1_pve -e ntp_phase=rollback
+```
+
+The play admits only the two verified configuration digests and checks included
+sources. It measures the router **from the target** without setting its clock,
+then changes one directive and restarts only chrony. It retains the original
+under `~/.local/state/owl-red/proxmox-ntp/<inventory-host>/`. If acceptance
+fails, stop the batch, inspect the selected peer, and use `rollback` on that
+host. Do not force a restore over drift, step a clock manually, or restart a
+hypervisor. If the router guest is down, its host cannot synchronize to it;
+this is not an independent time source for recovery.
+
 ### Refresh apt cache only (safe, no changes)
 
 ```bash

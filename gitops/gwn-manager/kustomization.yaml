@@ -6,7 +6,7 @@ resources:
 secretGenerator:
   - name: gwn-backend-ca
     files:
-      - ca.crt=backend-ca.pem
+      - ca.crt=backend-ca.crt
 generatorOptions:
   disableNameSuffixHash: true
 commonAnnotations:

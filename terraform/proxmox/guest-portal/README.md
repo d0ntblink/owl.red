@@ -21,6 +21,14 @@ retained only as a copy reference. No portal runs on the AP.
 - QEMU bootstrap networking and edge-loopback SSH port `22104` remain for recovery, not guest forwarding.
 - Strict SSH host-key pin: `~/.local/state/owl-red/guest-portal-known_hosts`.
 - openNDS, DNS-only dnsmasq, lease refresh timer and guest NTP are enabled; forwarding follows native openNDS lifetime.
+
+Time-source exception (November 30): on VM 104 both openNDS and chrony were
+active, the NTP listener was present and chrony reported normal synchronization
+with its configured public pool. Separate `chronyd -Q` probes **from VM 104**
+timed out for both the VyOS transit address `172.31.30.1` and `10.0.10.1`.
+Keep advertising the guest-local server `10.0.30.1`. Do not replace its working
+upstream, expose the management subnet to guests, or rerun gateway preparation
+until an explicitly scoped gateway-to-router NTP path is qualified.
 - `silence of the lans` is enabled on 2.4 GHz only, isolated on VLAN 30.
 - The bridge-only AP was rolled back from 25.12.6 to 25.12.2 after unexpected restarts. Restarts and private-client connectivity remain unresolved; private 5 GHz retains channel 36. See the [Wi-Fi implementation guide](../../../docs/guides/wifi-architecture.md) for the incident and all SSIDs, components and rules.
 - Private Wi-Fi remains on 5 GHz. The owner approved disabling its 2.4 GHz BSS to keep radio0 at three BSSes: guest, local IoT and cloud IoT.

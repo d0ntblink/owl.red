@@ -40,6 +40,11 @@ Gatus can record NAS service outages while Kubernetes and Longhorn are working.
 It cannot observe or send an alert during a total Kubernetes/Longhorn outage.
 Three storage replicas are neither an independent monitor nor a backup.
 
+For the proposed Prometheus scraper, Alertmanager routes, Grafana dashboards
+and log-backend decision, see the [observability plan](../../docs/guides/observability.md).
+It uses the metrics already enabled in this bundle; it does not add a receiver,
+broaden a probe's access or change Gatus retention.
+
 ## Operations And Acceptance
 
 Publish only reviewed Gatus, ingress, Fleet-path, DNS and Homepage changes.
