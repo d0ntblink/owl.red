@@ -466,7 +466,7 @@ record these narrow changes; they do not authorize unrelated share changes.
 
 ### VPN Operation
 
-The Fleet deployment uses FastestVPN's Chicago UDP OpenVPN profile. qBittorrent
+The Fleet deployment starts with FastestVPN's Chicago UDP OpenVPN profile. qBittorrent
 binds to `tun0`, uses Gluetun's DNS, and listens locally on port 6881. UPnP and
 random ports stay disabled. Port 6881 is not exposed through the Kubernetes
 Service or forwarded by the VPN; incoming internet peers cannot initiate
@@ -489,10 +489,28 @@ Bitwarden item before restarting Gluetun after a credential rotation. Keep the
 profile's CA and server certificate verification intact. Review the numeric
 endpoint in the profile if the vendor changes its DNS answer. The previous
 Canada TCP profile remains at `/gluetun/fastestvpn/canada.ovpn` for rollback.
-Chicago UDP was selected after repeated HTTPS throughput tests from the
-qBittorrent worker; Gluetun does not rotate servers based on speed. Re-test
-before changing profiles, since VPN load and routes vary. Do not start the
-retired NAS containers.
+The [`qbittorrent-vpn-benchmark` CronJob](../../gitops/qbittorrent/vpn-benchmark.yaml)
+tests Chicago UDP, New York UDP and Canada TCP on a separate worker-local
+tunnel every two hours. Each candidate uses three 4 MB HTTPS downloads
+(up to about 36 MB per run). Two consecutive wins, a 25% and 4 Mbps improvement,
+an 8 Mbps minimum, and a six-hour cooldown prevent routine flapping. If the
+current profile cannot complete the benchmark, the cooldown is waived but
+two wins and the minimum still apply.
+
+Only Gluetun reconnects during a rotation; the qBittorrent, slskd and Soularr
+processes and volumes stay in place. A fresh tunnel health check, `tun0` route
+and HTTPS request must pass before the new profile is recorded as stable.
+Failed rotations go back to the previous profile. A separate IPv4/IPv6
+outbound guard stays active during the reconnect, even when Gluetun is not
+running. The selector uses no Kubernetes token and accepts only the configured
+[profile allowlist](../../gitops/qbittorrent/vpn-profiles). Private profiles and
+rotation state stay on the gateway share, not in Git. Each allowlisted endpoint
+must have its matching reviewed `.ovpn` file on the private share.
+
+Inspect benchmark job logs and the `vpn-selector:` lines in the Gluetun logs
+for decisions or rollbacks. To pause new decisions, suspend the CronJob
+through Fleet; a decision already written can be applied for up to 15 minutes.
+Do not start the retired NAS containers.
 
 The first VPN-stop check exposed a missing `FOWNER` capability and consequent
 stale-rule restart failure. Both were repaired before the accepted check:

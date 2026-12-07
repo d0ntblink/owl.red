@@ -143,6 +143,7 @@ spec:
             - --domain=owl.red
             - --listen=127.0.0.1:8080
             - '--device={"name":"tun","groups":[{"paths":[{"path":"/dev/net/tun"}]}]}'
+            - '--device={"name":"vpn-bench","groups":[{"paths":[{"path":"/dev/net/tun"}]}]}'
           securityContext:
             runAsUser: 0
             allowPrivilegeEscalation: false
@@ -189,20 +190,13 @@ spec:
         - name: gluetun
           restartPolicy: Always
           image: qmcgaw/gluetun@sha256:c2ee4191762fca6b6a3c3359a731198a95d9c9af4db32d466e223bf3a84e779b
-          command: [/bin/sh, -ec]
-          args:
-            - |
-              OPENVPN_USER="$(cat /gluetun/fastestvpn/username)"
-              OPENVPN_PASSWORD="$(cat /gluetun/fastestvpn/password)"
-              test -n "$OPENVPN_USER" && test -n "$OPENVPN_PASSWORD"
-              export OPENVPN_USER OPENVPN_PASSWORD
-              exec /gluetun-entrypoint
+          command: [/bin/sh, /vpn-selector/vpn-gateway.sh]
           securityContext:
             runAsUser: 0
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
-              add: [NET_ADMIN, NET_RAW, NET_BIND_SERVICE, CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+              add: [NET_ADMIN, NET_RAW, NET_BIND_SERVICE, CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
           resources:
             requests: {cpu: 100m, memory: 128Mi}
             limits: {cpu: "1", memory: 384Mi, owl.red/tun: "1"}
@@ -210,7 +204,10 @@ spec:
             - {name: VPN_SERVICE_PROVIDER, value: custom}
             - {name: VPN_TYPE, value: openvpn}
             - {name: VPN_INTERFACE, value: tun0}
-            - {name: OPENVPN_CUSTOM_CONFIG, value: /gluetun/fastestvpn/usa-chicago-udp.ovpn}
+            - {name: VPN_CODE, value: /vpn-selector}
+            - {name: VPN_PRIVATE, value: /gluetun/fastestvpn}
+            - {name: VPN_STATE, value: /gluetun/fastestvpn/autoselect}
+            - {name: VPN_DEFAULT, value: usa-chicago-udp}
             - {name: DNS_UPSTREAM_RESOLVER_TYPE, value: dot}
             - {name: FIREWALL, value: "on"}
             - {name: VPN_PORT_FORWARDING, value: "off"}
@@ -225,13 +222,14 @@ spec:
             exec: {command: [/gluetun-entrypoint, healthcheck]}
             periodSeconds: 3
             timeoutSeconds: 5
-            failureThreshold: 40
+            failureThreshold: 45
           readinessProbe:
             exec: {command: [/gluetun-entrypoint, healthcheck]}
             periodSeconds: 10
             timeoutSeconds: 5
           volumeMounts:
             - {name: gateway, mountPath: /gluetun}
+            - {name: vpn-selector, mountPath: /vpn-selector, readOnly: true}
         - name: wait-for-gateway
           image: binhex/arch-qbittorrent@sha256:351c015baa25316db1432460237462be06d6d9c6cba323d435390fc988ac0b19
           command: [curl, --fail, --silent, --retry, "10", --retry-connrefused, --retry-delay, "2", --max-time, "5", http://127.0.0.1:9999/]
@@ -351,6 +349,7 @@ spec:
             - {name: soularr-config, mountPath: /data}
             - {name: media, mountPath: /downloads, subPath: Downloads/slskd}
       volumes:
+        - {name: vpn-selector, configMap: {name: qbittorrent-vpn-selector}}
         - {name: config, persistentVolumeClaim: {claimName: config}}
         - {name: gateway, persistentVolumeClaim: {claimName: gateway}}
         - {name: media, persistentVolumeClaim: {claimName: media}}

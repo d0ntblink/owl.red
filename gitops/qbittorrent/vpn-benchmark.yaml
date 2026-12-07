@@ -1,0 +1,63 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: qbittorrent-vpn-benchmark
+  namespace: qbittorrent
+spec:
+  schedule: "17 */2 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 420
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 25
+          nodeSelector: {kubernetes.io/hostname: worker1-talos}
+          dnsPolicy: None
+          dnsConfig:
+            nameservers: [127.0.0.1]
+            options: [{name: ndots, value: "1"}]
+          securityContext:
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: benchmark
+              image: qmcgaw/gluetun@sha256:c2ee4191762fca6b6a3c3359a731198a95d9c9af4db32d466e223bf3a84e779b
+              command: [/bin/sh, /vpn-selector/vpn-benchmark.sh]
+              securityContext:
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                  add: [NET_ADMIN, NET_RAW, NET_BIND_SERVICE, CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+              resources:
+                requests: {cpu: 100m, memory: 128Mi}
+                limits: {cpu: "1", memory: 384Mi, owl.red/vpn-bench: "1"}
+              env:
+                - {name: VPN_CODE, value: /vpn-selector}
+                - {name: VPN_PRIVATE, value: /private-profiles}
+                - {name: VPN_STATE, value: /selector-state}
+                - {name: VPN_SERVICE_PROVIDER, value: custom}
+                - {name: VPN_TYPE, value: openvpn}
+                - {name: VPN_INTERFACE, value: tun0}
+                - {name: DNS_UPSTREAM_RESOLVER_TYPE, value: dot}
+                - {name: FIREWALL, value: "on"}
+                - {name: VPN_PORT_FORWARDING, value: "off"}
+                - {name: HTTP_CONTROL_SERVER_ADDRESS, value: "127.0.0.1:8000"}
+                - {name: HTTPPROXY, value: "off"}
+                - {name: SHADOWSOCKS, value: "off"}
+              volumeMounts:
+                - {name: code, mountPath: /vpn-selector, readOnly: true}
+                - {name: gateway, mountPath: /private-profiles, subPath: fastestvpn, readOnly: true}
+                - {name: gateway, mountPath: /selector-state, subPath: fastestvpn/autoselect}
+                - {name: bench, mountPath: /bench}
+          volumes:
+            - {name: code, configMap: {name: qbittorrent-vpn-selector}}
+            - {name: gateway, persistentVolumeClaim: {claimName: gateway}}
+            - {name: bench, emptyDir: {sizeLimit: 16Mi}}

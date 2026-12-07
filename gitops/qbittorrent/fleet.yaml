@@ -1,4 +1,6 @@
 defaultNamespace: qbittorrent
+kustomize:
+  dir: .
 dependsOn:
   - name: owl-red-gitops-csi-smb
   - name: owl-red-gitops-bitwarden-secrets
