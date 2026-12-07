@@ -33,6 +33,7 @@ Endpoint defaults to `https://10.0.10.3:8006/` (edge.pve). State is local/git-ig
 |------|------|------|------|-----------|-------------|
 | 103 | `edge.owl.red` (VyOS) | edge | VM | `terraform/proxmox/vyos-vm/` (managed) | `hostpci0=01:00`, `hostpci1=04:00`, declared in Terraform |
 | 101 | `nas.owl.red` (Unraid) | storage | VM | ✅ `terraform/proxmox/nas/nas.tf` (`started=false`, `protection=true`) | 4× `hostpci` + `usb0` |
+| 301 | `macOS-VM` (test desktop shell) | storage | VM | [Imported independent root](../../terraform/proxmox/vm301/main.tf); [adoption and GUI boundary](#vm-301-test-desktop) | None |
 | 200 | `technitium` | edge | LXC | ✅ `terraform/proxmox/technitium/technitium-lxc.tf` | none |
 | 231 | `pdm` | cp1 | LXC | **scaffold** `terraform/proxmox/pdm/` (import pending) | none |
 | 601 | `cp1-talos` | cp1 | VM | ✅ `terraform/proxmox/technitium/main.tf` (`control_planes`) | none |
@@ -42,6 +43,63 @@ Endpoint defaults to `https://10.0.10.3:8006/` (edge.pve). State is local/git-ig
 
 Every current guest is represented in code. `231` remains a **scaffold** and must be
 `terraform import`-ed and shown to produce **no plan diff** before any `apply` (see each file's header).
+
+### VM 301 test desktop
+
+This is a Proxmox guest on **storage**, not a nested VM inside Unraid 101.
+On Dec 7 the existing `storage/301` was imported at
+`proxmox_virtual_environment_vm.test_desktop`. No disk was created, moved
+or resized. The system volume is `local-lvm:vm-301-disk-1`, **50 GiB**
+(`virtio0`). The existing 4 MiB EFI volume and 2,548 MiB installer volume
+were retained. The VM configuration fingerprint was identical before and
+after import, the VM stayed stopped, and a full refreshed plan was a no-op.
+
+The root covers the guest's identity, CPU, memory, network, VMware VGA and
+EFI disk configuration. The operator owns power, console, boot order,
+installer media, machine identity and existing custom QEMU arguments. The
+provider pin reads `ide0` optical media as a disk and rounds `ide2` down to
+2 GiB. Do not copy that list from state into a disk-creation plan. The
+root checks the system disk by interface, storage ID, actual volume name
+and logical size. It refuses to create a missing guest or destroy the one
+in state. `prevent_destroy` is a Terraform guard, not a PVE lock or backup.
+The existing system disk has `backup=0` and `cache=unsafe`; adoption did not
+silently change these policies. Review them before keeping valuable data there.
+
+For GUI work, open **storage → 301 (macOS-VM) → Console** in the existing
+authenticated Proxmox web UI. No new public listener or VNC port is needed.
+Adopting the shell does not install an OS or make attached media bootable.
+
+To recheck the plan from the repo root, use the normal Bitwarden environment
+for `scripts/terraform-run.sh`. Do not source `env.secret` as a shell script.
+The VM 301 provider requires verified TLS to the storage node. Add the cluster
+CA obtained over the already pinned SSH path to a **temporary copy** of the
+controller trust bundle so the secrets service is still trusted:
+
+```bash
+(
+  set -eu
+  umask 077
+  bundle=$(mktemp)
+  trap 'rm -f -- "$bundle"' EXIT
+  cat /etc/ssl/certs/ca-certificates.crt > "$bundle"
+  ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_ed25519_owl_ansible \
+    root@10.0.10.4 'cat /etc/pve/pve-root-ca.pem' >> "$bundle"
+  export SSL_CERT_FILE="$bundle" PROXMOX_VE_INSECURE=false PROXMOX_VE_ENDPOINT=https://10.0.10.4:8006/
+  root=terraform/proxmox/vm301
+  terraform -chdir="$root" init -lockfile=readonly
+  scripts/terraform-run.sh -chdir="$root" plan -detailed-exitcode
+)
+```
+
+Exit `0` means no changes, `2` means review changes, and `1` means failure.
+Use only this root and its private local state. Never apply a create,
+replacement or disk change as part of adoption. For recovery on a fresh
+controller, restore the private state or verify identity and use `terraform
+import proxmox_virtual_environment_vm.test_desktop storage/301` through
+the same wrapper and root. To relinquish ownership, back up state privately
+and remove the binding **without destroying the VM**; retire the matching
+resource and import block before planning again. Never publish state or
+unredacted plan output, which can include opaque launch arguments.
 
 ## Hardware / USB Passthrough Reference
 

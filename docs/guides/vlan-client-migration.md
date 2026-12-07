@@ -35,6 +35,7 @@ Windows adapters, metrics or DNS overrides as a migration shortcut.
 | Bedside tablet | `owl.red`, 20 | Planned `10.0.20.12`; confirm target-SSID MAC before reservation |
 | Work laptop `KAM1WL102916` | `owl.red`, 20 | Dynamic only, no permanent fixed lease |
 | Ecobee | `owl-red-iot`, 50 | Fresh DHCP and vendor connectivity verified; HA pairing separate |
+| MOVA robot vacuum | `owl-red-iot`, 50 | MAC-bound account ready; last observed at `10.0.20.105` on VLAN 20. Verify a fresh VLAN 50 lease and WAN connectivity after changing the vacuum's saved Wi-Fi. |
 | Shield | `owl.red`, 20 | `10.0.20.100`; owner moved Wi-Fi and private lease verified; playback is an onsite check |
 | Canon printer | `owl-red-iot`, 40 | Fresh DHCP and private-client IPP job validation verified; physical printing still unconfirmed |
 | Bambu printer | `owl-red-iot`, 40 | Fresh DHCP verified; qualify LAN-only operation |

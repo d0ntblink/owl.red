@@ -36,6 +36,7 @@ Secrets and authentication material are excluded.
 | [ups-rack](#ups-rack) | Rack UPS | power-appliance | USB HID UPS | USB on storage host |
 | [router-edge](#router-edge) | Production router | virtual-machine | VyOS | `edge.owl.red` / `10.0.10.1` |
 | [nas](#nas) | Central NAS | virtual-machine | Unraid | `nas.owl.red` / `10.0.10.5` |
+| [vm301-test-desktop](#vm301-test-desktop) | Test desktop VM | virtual-machine | Proxmox QEMU / OVMF | Proxmox web console on `storage`; guest OS not verified |
 | [dns](#dns) | DNS and DHCP | container | NixOS | `ns1.owl.red` / `10.0.10.30` |
 | [gwn-manager](#gwn-manager) | Wireless controller | container | NixOS / Grandstream GWN Manager | `https://gwn.owl.red`; native `10.0.10.32` |
 | [pdm](#pdm) | Datacenter manager | container | Debian / Proxmox Datacenter Manager | `pdm.owl.red` / `10.0.10.31` |
@@ -51,6 +52,7 @@ Secrets and authentication material are excluded.
 | [printer-bambu](#printer-bambu) | 3D printer | appliance | Bambu appliance firmware | `bambu.owl.red` / VLAN 40 allocation |
 | [thermostat-ecobee](#thermostat-ecobee) | Thermostat | appliance | ecobee appliance firmware | `ecobee.owl.red` / VLAN 50 allocation |
 | [appliance-typhur-air-fryer](#appliance-typhur-air-fryer) | Typhur Sync Air Fryer | appliance | Not documented | DHCP client / currently VLAN 50 |
+| [vacuum-mova](#vacuum-mova) | MOVA robot vacuum | appliance | MOVA firmware | `owl-red-iot` VLAN 50 account ready; client move pending |
 | [iot-client-a0920850a5e4](#iot-client-a0920850a5e4) | Merkury outdoor smart plug | appliance | Not documented | DHCP client / currently VLAN 40 |
 | [media-shield](#media-shield) | Media player | appliance | Android TV | `shield.owl.red` / private VLAN 20 |
 | [camera-foyer](#camera-foyer) | Foyer camera | appliance | Thingino / Buildroot Linux | `wuuk-ptz-foyer.owl.red` / VLAN 40 allocation |
@@ -104,7 +106,7 @@ Secrets and authentication material are excluded.
 | management_network | Active-backup bond over the two Intel I350 ports |
 | passthrough | Two Broadcom/LSI SAS3008 HBAs, Intel 82599ES dual-port SFP+, NVIDIA GTX 1060 6 GB |
 | usb | CyberPower USB UPS and Philips USB device assigned to NAS |
-| guest_ids | `101` |
+| guest_ids | `101`, `301` |
 | configuration | [NAS VM definition](../terraform/proxmox/nas/nas.tf), [Unraid management](guides/unraid-making-changes.md) |
 
 Permanent interface MACs are listed below; a bonded slave can present the bond
@@ -318,6 +320,23 @@ MAC rather than its permanent address.
 | protected_circuits | Not documented; do not infer outlet coverage from USB attachment |
 
 ## Virtual Infrastructure
+
+### vm301-test-desktop
+
+| Field | Value |
+|-------|-------|
+| id | `vm301-test-desktop` |
+| kind | virtual-machine |
+| model | QEMU q35 VM with OVMF |
+| platform | Proxmox QEMU; guest OS installation not verified |
+| role | Operator-managed test desktop |
+| parent | `storage-pve` |
+| guest_id | `301` (`macOS-VM` in Proxmox) |
+| cpu | 4 vCPU |
+| memory | 8 GiB |
+| guest_disk | Existing 50 GiB thin-provisioned `virtio0` on `local-lvm` |
+| display | VMware VGA with 256 MiB; existing Proxmox console |
+| configuration | [Independent Terraform root](../terraform/proxmox/vm301/main.tf), [operating boundary](guides/proxmox-terraform.md#vm-301-test-desktop) |
 
 ### router-edge
 
@@ -689,6 +708,23 @@ MAC rather than its permanent address.
 | Interface | MAC | Address | Connection |
 |-----------|-----|---------|------------|
 | Wi-Fi | `90:70:69:8e:a1:70` | DHCP dynamic; no fixed allocation | `owl-red-iot`; VLAN 50 assignment |
+
+### vacuum-mova
+
+| Field | Value |
+|-------|-------|
+| id | `vacuum-mova` |
+| kind | appliance |
+| model | MOVA robot vacuum; DHCP-reported identifier `r2491a`, retail model unconfirmed |
+| platform | MOVA appliance firmware |
+| role | Robot vacuum |
+| parent | None |
+| reported_hostname | `mova_vacuum_r2491a` |
+| network_policy | Internet-enabled IoT VLAN 50; dynamic DHCP, no fixed reservation |
+
+| Interface | MAC | Address | Connection |
+|-----------|-----|---------|------------|
+| Wi-Fi | `00:ae:f7:13:92:5a` | Last observed `10.0.20.105` on private VLAN 20 | `mova-robot-vacuum` PPSK provisioned for `owl-red-iot`, VLAN 50; appliance reassociation not yet verified |
 
 ### iot-client-a0920850a5e4
 

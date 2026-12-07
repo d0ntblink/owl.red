@@ -273,8 +273,9 @@ failure behaviour; do not enable two captive-session enforcers at once.
 
 ## Configured SSIDs
 
-The new IoT SSID is enabled with the user-provisioned seven-account PPSK group.
-The user has moved the devices; the old `owl.red-iot-local` and
+The IoT SSID is enabled with a MAC-bound PPSK group. The original seven
+devices were moved; the eighth account is for the MOVA vacuum, pending
+client-side reassociation. The old `owl.red-iot-local` and
 `owl.red-iot-cloud` profiles are removed. The mixed-VLAN DHCP failure was
 resolved after the AP firmware update, with bounded acceptance recorded in
 [Decision 024](../decisions/024-single-ssid-iot-ppsk.md).
@@ -294,7 +295,7 @@ Qualify radio channels, widths and power for this hardware and the site.
 
 ## IoT Wi-Fi
 
-See the [UI maintenance guide](iot-wifi-ui.md) for the seven device accounts,
+See the [UI maintenance guide](iot-wifi-ui.md) for the device accounts,
 their VLAN mappings, shared passphrase policy and encrypted import CSV.
 The API reconciler skips the UI-owned IoT profile; it continues to manage
 private and guest SSIDs. VLAN 40/50 routing, DHCP/DNS and firewall ownership

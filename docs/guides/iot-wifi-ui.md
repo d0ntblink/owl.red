@@ -1,8 +1,9 @@
 # IoT Wi-Fi UI Setup And Maintenance
 
 Manage IoT Wi-Fi at **https://gwn.owl.red** using the **GWN Manager** login.
-`owl-red-iot` is enabled on the existing AP with the seven-account PPSK group.
-All seven devices have been moved according to the user. The obsolete
+`owl-red-iot` is enabled on the existing AP with eight MAC-bound PPSK accounts.
+The original seven devices were moved according to the user; the MOVA
+vacuum's account is provisioned, but its move is not yet verified. The obsolete
 `owl.red-iot-local` and `owl.red-iot-cloud` profiles are deleted; private and
 guest names, VLANs and credentials are retained. The mixed-VLAN DHCP fault was
 resolved by the AP firmware update; see **Firmware And Acceptance** below and
@@ -38,6 +39,7 @@ MAC addresses can be spoofed and are not strong device identity.
 | `merkury-outdoor-plug` | `a0:92:08:50:a5:e4` | 40 | Returned local-only after online onboarding; cloud attempts blocked; LocalTuya unverified |
 | `ecobee` | `44:61:32:08:d6:2c` | 50 | Fresh DHCP and public-service session verified |
 | `typhur-air-fryer` | `90:70:69:8e:a1:70` | 50 | Online at `10.0.50.100`; bidirectional public-service traffic verified |
+| `mova-robot-vacuum` | `00:ae:f7:13:92:5a` | 50 | Account verified; last DHCP/neighbor readback placed it at `10.0.20.105` on private VLAN 20, not yet on IoT |
 
 The Merkury plug is SKU `1DZ64X306MHR`; offline vendor-app and LocalTuya
 operation remain unverified.
@@ -47,6 +49,14 @@ the phrase from `owl-red-wifi-iot`. GWN cannot push saved Wi-Fi credentials to
 those devices. Do not factory-reset appliances just to change Wi-Fi. If app
 onboarding needs internet or local phone access, qualify a temporary path
 instead of disabling isolation globally.
+
+For the [MOVA vacuum](../device-inventory.md#vacuum-mova), change its saved
+network in the owner's app to `owl-red-iot`. Keep it on dynamic DHCP. Confirm
+a fresh VLAN 50 lease for the same MAC and a bidirectional public connection
+from the resulting address before marking the migration complete. No router,
+switch, default VLAN or private-SSID change is required. To revoke this
+provisioning, remove only `mova-robot-vacuum` from the group and the encrypted
+import; do not delete the group or rotate the shared phrase.
 
 ## Tracked Import CSV
 
