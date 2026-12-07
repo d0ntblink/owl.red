@@ -36,18 +36,31 @@ if (phase === 'verify') {
   for (const torrent of torrents.sort((first, second) => first.hash.localeCompare(second.hash))) identities[torrent.hash] = Object.fromEntries(['save_path', 'category', 'tags', 'name', 'size'].map(key => [key, torrent[key]]));
   const preferences = JSON.parse(app('/app/preferences'));
   assert.equal(app('/app/version'), configuration.version);
-  assert.equal(preferences.current_network_interface, 'wg0');
-  const forwarding = JSON.parse(execute('kubectl', ['-n', namespace, 'exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', 'http://127.0.0.1:8000/v1/portforward']));
-  const ports = forwarding.ports || [forwarding.port];
-  const sharedSoulseek = workload.spec.template.spec.containers.some(container => container.name === 'slskd');
-  assert.equal(preferences.listen_port, ports[sharedSoulseek ? 1 : 0]);
+  const env = Object.fromEntries(workload.spec.template.spec.initContainers.find(container => container.name === 'gluetun').env.map(({name, value}) => [name, value]));
+  assert.ok(['wg0', 'tun0'].includes(env.VPN_INTERFACE), 'Unexpected VPN interface');
+  assert.equal(preferences.current_network_interface, env.VPN_INTERFACE);
+  assert.equal(preferences.upnp, false);
+  assert.equal(preferences.random_port, false);
+  if (env.VPN_PORT_FORWARDING === 'on') {
+    const forwarding = JSON.parse(appControl('/v1/portforward'));
+    const ports = forwarding.ports || [forwarding.port];
+    const sharedSoulseek = workload.spec.template.spec.containers.some(container => container.name === 'slskd');
+    assert.equal(preferences.listen_port, ports[sharedSoulseek ? 1 : 0]);
+  } else {
+    assert.equal(env.VPN_PORT_FORWARDING, 'off');
+    assert.equal(preferences.listen_port, 6881);
+  }
+  function appControl(route) {
+    return execute('kubectl', ['-n', namespace, 'exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', '--max-time', '15', 'http://127.0.0.1:8000' + route]);
+  }
   const route = execute('kubectl', ['-n', namespace, 'exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'ip', 'route', 'get', '1.1.1.1']);
-  assert.ok(route.includes('dev wg0'), 'Public internet must route through WireGuard.');
+  assert.ok(route.split(/\s+/).includes(env.VPN_INTERFACE), 'Public internet must route through Gluetun.');
   const dns = execute('kubectl', ['-n', namespace, 'exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'cat', '/etc/resolv.conf']);
   assert.match(dns, /^nameserver 127\.0\.0\.1$/m);
   execute('kubectl', ['-n', namespace, 'exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', '--max-time', '20', 'https://api.ipify.org']);
   request.actual = { torrents: identities, categories: JSON.parse(app('/torrents/categories')), preferences };
   request.node = pod.spec.nodeName;
+  request.portForwarding = env.VPN_PORT_FORWARDING === 'on';
 }
 const php = String.raw`<?php
 ini_set('zend.exception_ignore_args','1');
@@ -91,7 +104,7 @@ if($phase==='verify'){
  check(retired('qbittorrent')&&retired('gluetun'),'NAS pair must remain absent or stopped');
  $baseline=json_decode(file_get_contents($directory.'/baseline.json'),true,512,JSON_THROW_ON_ERROR);$actual=$request['actual'];check($actual['torrents']==$baseline['torrents'],'Torrent identities or paths changed');check($actual['categories']==$baseline['categories'],'Saved categories changed');check(authentication()===$baseline['authentication'],'Saved username or password hash changed');
  foreach(['save_path','temp_path','temp_path_enabled','auto_tmm_enabled','queueing_enabled','dl_limit','up_limit','max_ratio','max_seeding_time','web_ui_username','bypass_local_auth','proxy_type'] as $key)check(($actual['preferences'][$key]??null)===($baseline['preferences'][$key]??null),'Saved preference changed: '.$key);
- echo json_encode(['clusterReady'=>true,'node'=>$request['node'],'torrentsPreserved'=>count($actual['torrents']),'credentialsCategoriesAndPathsPreserved'=>true,'vpnAndDnsVerified'=>true,'forwardedPortSynchronized'=>true,'nasWritersStopped'=>true,'webui'=>$configuration['cluster']['webui']]).PHP_EOL;exit(0);
+ echo json_encode(['clusterReady'=>true,'node'=>$request['node'],'torrentsPreserved'=>count($actual['torrents']),'credentialsCategoriesAndPathsPreserved'=>true,'vpnAndDnsVerified'=>true,'portForwardingEnabled'=>$request['portForwarding'],'nasWritersStopped'=>true,'webui'=>$configuration['cluster']['webui']]).PHP_EOL;exit(0);
 }
 if($phase==='rollback'){
  $saved=json_decode(file_get_contents($directory.'/containers-before.json'),true,512,JSON_THROW_ON_ERROR);foreach([$configuration['config_directory'],$configuration['gateway_directory']] as $root)grantConfig($root);

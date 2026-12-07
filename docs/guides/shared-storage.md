@@ -466,22 +466,28 @@ record these narrow changes; they do not authorize unrelated share changes.
 
 ### VPN Operation
 
-qBittorrent binds to `wg0` and uses Gluetun's DNS. UPnP and random ports are
-disabled; documented native Gluetun hooks synchronize the advertised listening
-port and bind qBittorrent to loopback while the VPN is down. The existing
-localhost API authentication bypass is retained, not newly enabled. Explicit
-cluster, management-LAN and administration-PC route exceptions permit internal
-WebUI return traffic; public internet routes through WireGuard.
+The Fleet deployment uses FastestVPN's Canada TCP OpenVPN profile. qBittorrent
+binds to `tun0`, uses Gluetun's DNS, and listens locally on port 6881. UPnP and
+random ports stay disabled. Port 6881 is not exposed through the Kubernetes
+Service or forwarded by the VPN; incoming internet peers cannot initiate
+connections. The management and cluster proxy routes are unchanged. Gluetun's
+firewall blocks public egress when the VPN is down.
 
 The cluster directly executes qBittorrent as UID `99`, GID `100`, retaining the
 original `000` umask. It bypasses the image's port updater, which does not
 recognize qBittorrent 5.3's `[WebUI]` authentication layout and writes duplicate
-legacy fields. Native Gluetun hooks replace it; no custom updater daemon is
-installed. Privoxy and SOCKS are disabled, with no ports `8118` or `9118`.
-Neither container is privileged. Gluetun has the required network/file
-capabilities, including `FOWNER` to clean up runtime files. Its startup removes
-only stale WireGuard table `51820` rules inside the pod namespace. Kernel
-WireGuard was qualified without hostPath, `/dev/net/tun` or host networking.
+legacy fields. Startup sets only the two existing torrent interface keys before
+launch. OpenVPN receives `/dev/net/tun` from the worker-only device plugin;
+neither application nor Gluetun mounts a host device or uses host networking.
+
+Keep the reviewed provider profile at `/gluetun/fastestvpn/canada.ovpn` on the
+existing private gateway share, with `username` and `password` in separate
+owner-only files in the same directory. Update the private files from the
+Bitwarden item before restarting Gluetun after a credential rotation. Keep the
+profile's CA and server certificate verification intact. Review the numeric
+endpoint in the profile if the vendor changes its DNS answer. The previous
+WireGuard file remains private for a Fleet rollback; do not start the retired
+NAS containers.
 
 The first VPN-stop check exposed a missing `FOWNER` capability and consequent
 stale-rule restart failure. Both were repaired before the accepted check:
@@ -814,13 +820,10 @@ completed directory at `/downloads`, and Lidarr sees its original `/media`
 path. slskd runs as its original UID `1654`; Soularr runs as UID `99`, GID `100`.
 Only required appdata directory access was adjusted, not media ownership.
 
-Gluetun requests two Proton forwarded ports. slskd's native VPN integration
-uses the primary port, monitors connection state and delays/disconnects Soulseek
-when the gateway is unavailable. qBittorrent's native forwarding hook uses the
-second port. Both applications' advertised ports matched the live provider
-ports, Soulseek reported `Connected, LoggedIn`, and read-only API requests from
-the Soularr container to both Lidarr and slskd succeeded. This acceptance did
-not trigger an additional test download.
+slskd continues to monitor Gluetun and delays/disconnects Soulseek when the
+gateway is unavailable. It no longer requests a dynamically forwarded port.
+Soulseek login and the Soularr API connections can be checked independently
+of inbound reachability.
 
 Run `node scripts/soularr-run.mjs verify` for the scoped native connection/port
 check. `prepare` and `seed` are initial migration operations, not routine

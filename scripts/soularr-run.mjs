@@ -155,13 +155,20 @@ echo json_encode(['privateConfigsPrepared'=>true,'existingSlskdCredentialsPreser
     const call = endpoint => JSON.parse(kubectl(['exec', '-i', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', '--max-time', '15', '--config', '-'], 'url = "http://127.0.0.1:5030/api/v0/' + endpoint + '"\nheader = "X-API-Key: ' + credentials.apiKey + '"\n'));
     const options = call('options');
     const server = call('server');
-    const forwarding = JSON.parse(kubectl(['exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', 'http://127.0.0.1:8000/v1/portforward']));
-    const ports = forwarding.ports || [forwarding.port];
-    assert.equal(ports.length, 2, 'Two provider-forwarded ports required.');
-    assert.equal(options.soulseek.listenPort, ports[0]);
-    const qbittorrent = JSON.parse(kubectl(['exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', 'http://127.0.0.1:8080/api/v2/app/preferences']));
-    assert.equal(qbittorrent.listen_port, ports[1]);
-    assert.match(String(server.state), /LoggedIn/i, 'Soulseek login must succeed.');
+    const vpn = options.integrations.vpn;
+    assert.equal(vpn.enabled, true, 'VPN monitoring must remain enabled.');
+    const environment = pod.spec.initContainers.find(container => container.name === 'gluetun').env;
+    const forwardingMode = environment.find(variable => variable.name === 'VPN_PORT_FORWARDING').value;
+    assert.ok(['off', 'on'].includes(forwardingMode), 'VPN forwarding mode must be explicit.');
+    assert.equal(vpn.portForwarding, forwardingMode === 'on', 'slskd forwarding must match Gluetun.');
+    if (vpn.portForwarding) {
+      const forwarding = JSON.parse(kubectl(['exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', 'http://127.0.0.1:8000/v1/portforward']));
+      const ports = forwarding.ports || [forwarding.port];
+      assert.equal(ports.length, 2, 'Two provider-forwarded ports required.');
+      assert.equal(options.soulseek.listenPort, ports[0]);
+      const qbittorrent = JSON.parse(kubectl(['exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', 'http://127.0.0.1:8080/api/v2/app/preferences']));
+      assert.equal(qbittorrent.listen_port, ports[1]);
+    }
     const connections = [
       'import configparser,json,urllib.request',
       "settings=configparser.ConfigParser(interpolation=None); settings.read('/data/config.ini')",
@@ -172,7 +179,8 @@ echo json_encode(['privateConfigsPrepared'=>true,'existingSlskdCredentialsPreser
       "print(json.dumps({'soularrLidarrConnection':True,'soularrSlskdConnection':True}))",
     ].join('\n');
     console.log(kubectl(['exec', '-i', pod.metadata.name, '-c', 'soularr', '--', 'python', '-'], connections));
-    console.log(JSON.stringify({ soulseekLoggedIn: true, separateForwardedPortsSynchronized: true, slskdAndSoularrRunning: true, sharedVpnPod: pod.metadata.name, diskToolingChanged: false }));
+    assert.match(String(server.state), /LoggedIn/i, 'Soulseek login must succeed.');
+    console.log(JSON.stringify({ soulseekLoggedIn: true, vpnMonitoring: true, portForwardingEnabled: vpn.portForwarding, slskdAndSoularrRunning: true, sharedVpnPod: pod.metadata.name, diskToolingChanged: false }));
     return;
   }
   throw Error('Phase not implemented yet.');
