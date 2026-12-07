@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const phase = process.argv[2] || 'media-access';
-assert.ok(['media-access', 'case-access', 'prepare', 'stop', 'verify', 'peers', 'rollback'].includes(phase), 'Use media-access, case-access, prepare, stop, verify, peers or rollback.');
+assert.ok(['media-access', 'case-access', 'prepare', 'stop', 'verify', 'verify-vpn', 'peers', 'rollback'].includes(phase), 'Use media-access, case-access, prepare, stop, verify, verify-vpn, peers or rollback.');
 process.umask(0o077);
 const configuration = JSON.parse(fs.readFileSync(new URL('../ansible/vars/qbittorrent.json', import.meta.url), 'utf8'));
 const home = os.homedir();
@@ -26,14 +26,11 @@ if (['case-access', 'prepare', 'stop', 'rollback'].includes(phase)) {
   assert.ok(!workload || (workload.spec.replicas === 0 && pods.length === 0), 'Pause the Fleet deployment and wait for all cluster application pods to disappear first.');
 }
 const request = { phase, configuration };
-if (phase === 'verify') {
+if (phase === 'verify' || phase === 'verify-vpn') {
   assert.ok(workload?.spec.replicas === 1 && pods.length === 1, 'Exactly one cluster pod required.');
   const pod = pods[0];
   assert.ok(pod.status.conditions?.some(condition => condition.type === 'Ready' && condition.status === 'True'), 'Cluster pod must be Ready.');
   const app = route => execute('kubectl', ['-n', namespace, 'exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', '--max-time', '15', 'http://127.0.0.1:8080/api/v2' + route]);
-  const torrents = JSON.parse(app('/torrents/info'));
-  const identities = {};
-  for (const torrent of torrents.sort((first, second) => first.hash.localeCompare(second.hash))) identities[torrent.hash] = Object.fromEntries(['save_path', 'category', 'tags', 'name', 'size'].map(key => [key, torrent[key]]));
   const preferences = JSON.parse(app('/app/preferences'));
   assert.equal(app('/app/version'), configuration.version);
   const env = Object.fromEntries(workload.spec.template.spec.initContainers.find(container => container.name === 'gluetun').env.map(({name, value}) => [name, value]));
@@ -58,6 +55,13 @@ if (phase === 'verify') {
   const dns = execute('kubectl', ['-n', namespace, 'exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'cat', '/etc/resolv.conf']);
   assert.match(dns, /^nameserver 127\.0\.0\.1$/m);
   execute('kubectl', ['-n', namespace, 'exec', pod.metadata.name, '-c', 'qbittorrent', '--', 'curl', '--fail', '--silent', '--max-time', '20', 'https://api.ipify.org']);
+  if (phase === 'verify-vpn') {
+    console.log(JSON.stringify({ clusterReady: true, interface: env.VPN_INTERFACE, portForwardingEnabled: env.VPN_PORT_FORWARDING === 'on', vpnAndDnsVerified: true }));
+    process.exit(0);
+  }
+  const torrents = JSON.parse(app('/torrents/info'));
+  const identities = {};
+  for (const torrent of torrents.sort((first, second) => first.hash.localeCompare(second.hash))) identities[torrent.hash] = Object.fromEntries(['save_path', 'category', 'tags', 'name', 'size'].map(key => [key, torrent[key]]));
   request.actual = { torrents: identities, categories: JSON.parse(app('/torrents/categories')), preferences };
   request.node = pod.spec.nodeName;
   request.portForwarding = env.VPN_PORT_FORWARDING === 'on';

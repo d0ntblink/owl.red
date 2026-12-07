@@ -472,6 +472,8 @@ random ports stay disabled. Port 6881 is not exposed through the Kubernetes
 Service or forwarded by the VPN; incoming internet peers cannot initiate
 connections. The management and cluster proxy routes are unchanged. Gluetun's
 firewall blocks public egress when the VPN is down.
+Use `node scripts/qbittorrent-cluster-run.mjs verify-vpn` for a live check
+without comparing the current torrent list to the original migration snapshot.
 
 The cluster directly executes qBittorrent as UID `99`, GID `100`, retaining the
 original `000` umask. It bypasses the image's port updater, which does not
@@ -807,7 +809,8 @@ The [registry](../../ansible/vars/soularr.json) pins the existing images. Ordina
 configs remain live in `appdata/slskd` and `appdata/soularr` over retained SMB
 claims. slskd's `/app/data` overlays a 4 GiB `longhorn-appdata` claim; its SQLite
 files are not opened on SMB. If startup reports SQLite `disk I/O error`, check
-free space on this claim before attempting database recovery. The five existing databases were copied with SQLite's
+free space on this claim before attempting database recovery. The five existing
+databases were copied with SQLite's
 native backup API, passed `quick_check`, and matched their staged SHA-256 sums
 after transfer to Longhorn. Original NAS files remain, but become stale once
 the cluster writes; never use them as automatic rollback data.
