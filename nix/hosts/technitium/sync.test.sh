@@ -14,6 +14,7 @@ git() {
     *"status --porcelain --untracked-files=normal") printf '%s' "${MOCK_CHECKOUT_DIRTY:-}" ;;
     *"fetch --quiet origin"|*"merge --quiet --ff-only origin/main") ;;
     *"merge-base --is-ancestor HEAD origin/main") [[ "${MOCK_DIVERGED:-false}" == false ]] ;;
+    *"merge-base --is-ancestor "*) [[ -v MOCK_USE_REAL_GIT ]] && command git "$@" ;;
     *"rev-parse HEAD") if [[ -v MOCK_USE_REAL_GIT ]]; then command git "$@"; else printf 'new-revision\n'; fi ;;
     *"show "*|*"diff "*|*"ls-tree "*) [[ -v MOCK_USE_REAL_GIT ]] && command git "$@" ;;
     *) printf 'Unexpected Git operation\n' >&2; return 1 ;;
@@ -143,6 +144,26 @@ setup_case() {
 run_sync() {
   bash "${SCRIPT_DIR}/sync.sh" > "${CASE_DIR}/output" 2>&1
 }
+
+setup_case unchanged_dns_inputs
+export MOCK_USE_REAL_GIT=true
+command git -C "$REPO_DIR" init -q
+command git -C "$REPO_DIR" add gitops
+command git -C "$REPO_DIR" -c user.name=Test -c user.email=test@example.invalid commit -qm baseline
+command git -C "$REPO_DIR" rev-parse HEAD > "$STATE_DIR/last-sha"
+command git -C "$REPO_DIR" -c user.name=Test -c user.email=test@example.invalid commit -qm app-only --allow-empty
+jq '[.[] | {name, enabled}]' "$REPO_DIR/gitops/technitium/dhcp/scopes.json" > "$MOCK_STATE"
+run_sync || { cat "$CASE_DIR/output"; fail 'Identical DNS inputs skipped incorrectly'; }
+[[ $(< "$STATE_DIR/last-sha") == "$(command git -C "$REPO_DIR" rev-parse HEAD)" ]] || fail 'Identical input revision was not recorded'
+jq -se 'all(.[]; .endpoint == "dhcp/scopes/list")' "$MOCK_LOG" > /dev/null || fail 'App-only revision performed DNS/DHCP writes'
+: > "$MOCK_LOG"
+printf '{"allowRecursion":true}\n' > "$REPO_DIR/gitops/technitium/settings.json"
+command git -C "$REPO_DIR" add gitops
+command git -C "$REPO_DIR" -c user.name=Test -c user.email=test@example.invalid commit -qm changed-settings
+run_sync || { cat "$CASE_DIR/output"; fail 'Changed DNS inputs did not reconcile'; }
+jq -se 'any(.[]; .endpoint == "settings/set")' "$MOCK_LOG" > /dev/null || fail 'Changed settings were incorrectly skipped'
+unset MOCK_USE_REAL_GIT
+printf 'PASS: app-only revisions do not write DNS/DHCP; changed inputs still reconcile\n'
 
 expect_failure() {
   if run_sync; then fail 'Sync unexpectedly succeeded'; fi

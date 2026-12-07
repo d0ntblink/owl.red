@@ -304,13 +304,20 @@ if [[ -f "${GITOPS_DIR}/dhcp/migration-leases.json" ]]; then
   done < <(printf '%s' "${MIGRATION_LEASES}" | jq -c --argjson now "$(date +%s)" '.[] | select(.expires <= $now)')
 fi
 
-if [[ "${CURRENT_SHA}" == "${LAST_SHA}" ]] && \
+if { [[ "${CURRENT_SHA}" == "${LAST_SHA}" ]] ||
+     { [[ "${LAST_SHA}" =~ ^[0-9a-f]{40}$ ]] &&
+       git -C "${REPO_DIR}" merge-base --is-ancestor "${LAST_SHA}" "${CURRENT_SHA}" &&
+       git -C "${REPO_DIR}" diff --quiet --no-ext-diff "${LAST_SHA}" "${CURRENT_SHA}" -- gitops/technitium/ ':(exclude)gitops/technitium/README.md'; }; } && \
     printf '%s' "${SCOPE_STATES}" | jq -e --argjson desired "${SCOPES_JSON}" '
       .response.scopes as $live |
       all($desired[]; . as $scope |
         any($live[]; .name == $scope.name and .enabled == $scope.enabled))
     ' > /dev/null; then
-  log "DHCP state verified; no changes since ${CURRENT_SHA:0:8} — skipping full sync."
+  if [[ "${CURRENT_SHA}" != "${LAST_SHA}" ]]; then
+    printf '%s\n' "${CURRENT_SHA}" > "${STATE_DIR}/last-sha.next"
+    mv -- "${STATE_DIR}/last-sha.next" "${STATE_DIR}/last-sha"
+  fi
+  log "DHCP state verified; DNS/DHCP inputs unchanged at ${CURRENT_SHA:0:8} — skipping full sync."
   exit 0
 fi
 

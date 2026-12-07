@@ -41,9 +41,12 @@ array/boot/power or unrelated service changes.
 
 **Stay Manual (never IaC):** array/disk/pool layout & parity, local users, license, secret material (keys/certs/WG).
 **Publishing requires review:** Fleet and Technitium read `origin/main`, not
-working-tree edits. Terraform/Ansible follow their own execution lanes. Any new
-SHA, including docs-only, can trigger Technitium's full settings/zone/scope sync;
-coordinate transition guards before pushing. For one existing A record, the
+working-tree edits. Terraform/Ansible follow their own execution lanes. Verify the
+deployed Technitium reconciler before publishing: older generations can run a
+full settings/zone/scope sync on any new SHA. The input-aware reconciler skips
+the full pass for an ancestor with identical DNS/DHCP inputs and matching
+serving scope state. Coordinate transition guards before pushing DNS or DHCP
+changes. For one existing A record, the
 [generation-12 zone-only path](../../gitops/technitium/README.md#single-record-publication)
 must be armed and verified before the reviewed single-file commit is published.
 A successful sync or source edit

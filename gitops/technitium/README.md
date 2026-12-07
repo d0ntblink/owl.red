@@ -149,7 +149,7 @@ NixOS config.
 1. Fetch and fast-forward the clean `main` checkout in `/opt/owl.red`. A detached, dirty, locally advanced or divergent checkout fails instead of discarding work.
 2. Validate the scope manifest and Nix-owned `DHCP_ENABLE_ALLOWED` lock; reject enabled intent while the lock is false, missing scopes, or unmanaged enabled scopes.
 3. If an [exact zone-only transition](#single-record-publication) is armed, run that path **instead** of the steps below. Normally, disable scopes with disabled intent and verify API read-back, including on an unchanged Git SHA.
-4. Skip the full pass only when the SHA and desired serving state match. Otherwise, validate all zone inputs before quiescing managed DHCP scopes to update settings, zones, scope properties and confirmed reservations.
+4. Skip the full pass only when the SHA and desired serving state match or the applied commit is an ancestor with byte-identical DNS/DHCP inputs. Otherwise, validate all zone inputs before quiescing managed DHCP scopes to update settings, zones, scope properties and confirmed reservations.
 5. Enable only explicitly requested scopes, only with host activation allowed, and only after data application succeeds. Verify serving state before recording the SHA.
 
 Reservations are upserted (existing lease for a MAC is removed first, then re-added),
