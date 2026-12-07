@@ -60,7 +60,7 @@ metadata:
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: longhorn-appdata
-  resources: {requests: {storage: 2Gi}}
+  resources: {requests: {storage: 4Gi}}
 ---
 apiVersion: v1
 kind: Service
