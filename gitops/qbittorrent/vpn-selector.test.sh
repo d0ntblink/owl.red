@@ -6,6 +6,16 @@ trap 'rm -f -- "$VPN_STATE/stable" "$VPN_STATE/request" "$VPN_STATE/vote"; rmdir
 # shellcheck source=gitops/qbittorrent/vpn-common.sh
 . "$VPN_CODE/vpn-common.sh"
 
+profile_count=$(awk '
+    NF != 4 || $1 !~ /^[a-z0-9]+(-[a-z0-9]+)*$/ || ($2 != "udp" && $2 != "tcp") ||
+        $3 !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ || $4 != 4443 || ++seen[$1] != 1 { invalid=1 }
+    END { if (invalid || !NR) exit 1; print NR }
+' "$VPN_CODE/vpn-profiles")
+job_budget=$(awk '$1=="activeDeadlineSeconds:" {print $2}' "$VPN_CODE/vpn-benchmark.yaml")
+# Include startup, probes, transfer timeouts, and tunnel teardown for every trial.
+[ "$job_budget" -ge "$((profile_count * 130 + 120))" ]
+[ "$job_budget" -lt 7200 ]
+
 expect_rejection() {
     if "$@"; then die "unexpected acceptance: $*"; fi
 }

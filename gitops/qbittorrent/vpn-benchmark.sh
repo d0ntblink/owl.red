@@ -3,6 +3,7 @@ set -eu
 # shellcheck source=gitops/qbittorrent/vpn-common.sh
 . "$VPN_CODE/vpn-common.sh"
 
+started=$(date +%s)
 clock_cs() { awk '{printf "%.0f\n", $1 * 100}' /proc/uptime; }
 
 sample_kbps() (
@@ -67,11 +68,12 @@ if [ "$((now - generation))" -lt 21600 ] && [ "$active_speed" -gt 0 ]; then
     log "performance rotation is on cooldown"
     exit 0
 fi
-if confirmed_vote "$from" "$generation" "$best" "$now"; then
+if confirmed_vote "$from" "$generation" "$best" "$started"; then
     atomic_record "$VPN_STATE/request" "$from" "$generation" "$best" "$now"
     atomic_record "$VPN_STATE/vote" none
     log "requested $from -> $best after two independent wins"
 else
-    atomic_record "$VPN_STATE/vote" "$from" "$generation" "$best" "$now"
+    # Compare start times so a slow sweep does not invalidate the next scheduled vote.
+    atomic_record "$VPN_STATE/vote" "$from" "$generation" "$best" "$started"
     log "first win for $best; waiting for the next scheduled benchmark"
 fi

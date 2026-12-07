@@ -490,9 +490,13 @@ profile's CA and server certificate verification intact. Review the numeric
 endpoint in the profile if the vendor changes its DNS answer. The previous
 Canada TCP profile remains at `/gluetun/fastestvpn/canada.ovpn` for rollback.
 The [`qbittorrent-vpn-benchmark` CronJob](../../gitops/qbittorrent/vpn-benchmark.yaml)
-tests Chicago UDP, New York UDP and Canada TCP on a separate worker-local
-tunnel every two hours. Each candidate uses three 4 MB HTTPS downloads
-(up to about 36 MB per run). Two consecutive wins, a 25% and 4 Mbps improvement,
+tests 37 profiles across 36 vendor-labeled locations on a separate worker-local
+tunnel every two hours: Chicago and New York, the Canada TCP fallback, and
+one UDP profile from each other location in the supplied bundle. The selector
+ranks by median download throughput, not latency or geography. Each candidate
+uses three 4 MB HTTPS downloads (up to about 444 MB per sweep); a sweep has
+a 90-minute deadline and cannot overlap the next scheduled run.
+Two consecutive wins, a 25% and 4 Mbps improvement,
 an 8 Mbps minimum, and a six-hour cooldown prevent routine flapping. If the
 current profile cannot complete the benchmark, the cooldown is waived but
 two wins and the minimum still apply.
