@@ -466,7 +466,7 @@ record these narrow changes; they do not authorize unrelated share changes.
 
 ### VPN Operation
 
-The Fleet deployment uses FastestVPN's Canada TCP OpenVPN profile. qBittorrent
+The Fleet deployment uses FastestVPN's Chicago UDP OpenVPN profile. qBittorrent
 binds to `tun0`, uses Gluetun's DNS, and listens locally on port 6881. UPnP and
 random ports stay disabled. Port 6881 is not exposed through the Kubernetes
 Service or forwarded by the VPN; incoming internet peers cannot initiate
@@ -482,14 +482,17 @@ legacy fields. Startup sets only the two existing torrent interface keys before
 launch. OpenVPN receives `/dev/net/tun` from the worker-only device plugin;
 neither application nor Gluetun mounts a host device or uses host networking.
 
-Keep the reviewed provider profile at `/gluetun/fastestvpn/canada.ovpn` on the
+Keep the reviewed provider profile at `/gluetun/fastestvpn/usa-chicago-udp.ovpn` on the
 existing private gateway share, with `username` and `password` in separate
 owner-only files in the same directory. Update the private files from the
 Bitwarden item before restarting Gluetun after a credential rotation. Keep the
 profile's CA and server certificate verification intact. Review the numeric
 endpoint in the profile if the vendor changes its DNS answer. The previous
-WireGuard file remains private for a Fleet rollback; do not start the retired
-NAS containers.
+Canada TCP profile remains at `/gluetun/fastestvpn/canada.ovpn` for rollback.
+Chicago UDP was selected after repeated HTTPS throughput tests from the
+qBittorrent worker; Gluetun does not rotate servers based on speed. Re-test
+before changing profiles, since VPN load and routes vary. Do not start the
+retired NAS containers.
 
 The first VPN-stop check exposed a missing `FOWNER` capability and consequent
 stale-rule restart failure. Both were repaired before the accepted check:
