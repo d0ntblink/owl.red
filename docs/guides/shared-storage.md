@@ -635,6 +635,34 @@ Reviewed source publication is still required to preserve the deployed health
 changes through future Fleet reconciliation. Never restore replicas or retry a
 power operation after an unknown result without checking actual state first.
 
+### After an Unraid Reboot
+
+From the controller, run
+[`node scripts/nas-app-recovery.mjs`](../../scripts/nas-app-recovery.mjs) for
+a read-only check of Seerr and the shared qBittorrent/slskd/Soularr pod.
+Run `node scripts/nas-app-recovery.mjs --apply seerr` to recover Seerr; use
+`qbittorrent` for the shared stack, or omit names to check both. It requires
+the `admin@owl-k8s` context, Talos read access and the pinned NAS SSH key.
+It verifies that Unraid exports `appdata` and `media`, SMB CSI is ready,
+and the workload claims are bound before attempting an ordinary restart.
+It reports disabled parity but refuses automatic restarts if data disks
+are missing or disabled.
+
+The script skips healthy pods and refuses to restart a pod if any inspected
+container process, child process, or thread is in kernel state `D`. If
+restarting a pod, it first scales down and confirms the old
+pod and runtime processes are gone before starting a replacement. If that
+cannot be confirmed, it intentionally leaves the deployment scaled to zero.
+After the affected node is healthy, run `node scripts/nas-app-recovery.mjs
+--resume seerr` to verify the previous Seerr pod is gone and no related
+runtime remains on any Talos node; add `--apply` to restore the replica
+only when those checks pass. Never force-delete a blocked pod or start a second writer. This
+tool does not reboot the NAS or a worker, repair parity, or change PVCs.
+If fresh SMB mounts work but old processes stay blocked, follow the
+[CIFS guest recovery procedure](upgrade-exceptions.md#recover) and obtain
+approval for the affected Talos guest before rebooting it. Keep the NAS
+and Proxmox hosts running.
+
 ## Fresh Speedtest Tracker
 
 The owner requested a clean replacement for the broken legacy tracker rather
