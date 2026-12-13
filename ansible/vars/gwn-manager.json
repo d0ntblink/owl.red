@@ -10,6 +10,11 @@
     "mac": "ec:74:d7:b3:3e:ba",
     "model": "GWN7660E",
     "name": "ap",
+    "tagged_management": {
+      "vlan": 60,
+      "address": "10.0.60.107/24",
+      "gateway": "10.0.60.1"
+    },
     "firmware": {
       "version": "1.0.27.20",
       "url": "https://firmware.grandstream.com/gwnap/1_0_27_20/gwn7660efw.bin",

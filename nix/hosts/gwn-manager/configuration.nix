@@ -2,6 +2,7 @@
 
 let
   manifest = builtins.fromJSON (builtins.readFile ../../../ansible/vars/gwn-manager.json);
+  taggedApAddress = builtins.head (lib.splitString "/" manifest.access_point.tagged_management.address);
   package = import ./package.nix { inherit pkgs; };
   runtime = with pkgs; [ bash coreutils curl diffutils findutils gawk gnugrep gnused iproute2 openssl procps shadow util-linux wget ];
   prepare = pkgs.writeShellApplication {
@@ -34,6 +35,7 @@ in
       iptables -A nixos-fw -i eth0 -s 10.0.10.0/24 -p tcp -m multiport --dports 22,8443 -j nixos-fw-accept
       ${lib.optionalString (manifest.qualification.nixos_runtime && manifest.qualification.ap_adoption_allowed) ''
         iptables -A nixos-fw -i eth0 -s 10.0.10.107/32 -p tcp --dport 10014 -j nixos-fw-accept
+        iptables -A nixos-fw -i eth0 -s ${taggedApAddress}/32 -p tcp --dport 10014 -j nixos-fw-accept
       ''}
     '';
   };

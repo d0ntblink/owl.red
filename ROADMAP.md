@@ -84,6 +84,10 @@ Reference: [Wi-Fi architecture, intended SSIDs, rules and AP acceptance](docs/gu
   [verified native recovery paths on 8/26](docs/guides/vlan-client-migration.md#switch-recovery-with-existing-cabling).
   Classify remaining access ports and packet-test rejection of injected tags.
   The unmanaged MokerLink cannot enforce per-endpoint VLAN permissions.
+- [ ] Move the Shield, laptop and wall jacks to untagged VLAN 20 once the
+  [cabinet branch has separate wired and AP ports](docs/guides/wifi-architecture.md#cabinet-wired-vlan-20).
+  Keep the AP on native infrastructure and verify wired DHCP and Wi-Fi VLANs
+  before retiring the shared untagged path.
 - [ ] Qualify Merkury's offline/local control after onboarding.
   [Decision 024](docs/decisions/024-single-ssid-iot-ppsk.md) records the firmware
   and isolation corrections with bounded network acceptance.

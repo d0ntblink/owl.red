@@ -16,19 +16,33 @@ The owner confirms the installed path: **CSS326 port 22 -> unmanaged switch**,
 branching to the **laptop** and the **cabinet MokerLink POE-G083GS uplink 10**.
 The MokerLink serves the wall Ethernet jacks, not just IoT devices and the AP.
 The AP path continues **MokerLink PoE port 4 -> GWN7660E NET/POE**. The MokerLink
-supplies power directly; no separate injector is used. Wired admission to private
-VLAN 20 is for approved interface MACs only. Do not make VLAN 20 the default
-for this branch: that would admit every untagged endpoint. A DHCP reservation
-does not select or enforce a wired VLAN. Port 22 is a shared
-hybrid uplink, not a dedicated laptop access or recovery port. Preserve its
-native management/client path and required tags; the upstream CSS326 cannot
-assign different VLAN permissions to these downstream branches through the
-unmanaged switch. The owner confirmed the MokerLink DIP is in **Extend**
+supplies power directly; no separate injector is used. Port 22 is a shared
+hybrid uplink, not a dedicated laptop access or recovery port.
+
+The owner confirmed the MokerLink DIP is in **Extend**
 on 2026-10-27; leave it unchanged pending a specific need and controlled test.
 CSS326 port 22 now retains native management and carries tagged VLANs
 20/30/40/50; existing VLAN members and per-port native settings were preserved
 and read back. Private and guest service through the installed path are
 phone-confirmed.
+
+<a id="cabinet-wired-vlan-20"></a>
+
+**Cabinet wired VLAN 20 (requested, not deployed):** use untagged VLAN 20
+for the Shield, laptop and wall jacks. Plugging into an enabled VLAN 20 jack
+would grant private LAN access without per-MAC approval. Leave CSS326 port 22
+as a hybrid uplink: native infrastructure/PVID 1 and tagged VLANs 20/30/40/50.
+At the managed switch, give the AP its own PoE trunk port with the same VLANs
+and give wired devices VLAN 20 access ports that reject tagged ingress. An
+unmanaged switch can fan out a VLAN 20 access port for wired devices only;
+do not put it between the AP trunk and general-purpose jacks. If replacing
+only the first unmanaged switch, the AP still needs a separate trunk from
+that switch before the MokerLink can serve only untagged VLAN 20.
+
+Verify the AP is still managed at `10.0.10.107`, the wireless VLANs still work,
+and the Shield's Ethernet MAC receives a fresh `10.0.20.x` DHCP lease and has
+wired internet. Until those paths can be separated, keep port 22's current
+PVID: changing it alone would also move the AP's untagged management traffic.
 
 **Installed-path measurement, December 1 UTC:** the already-associated Windows
 client (`owl.red`, 5 GHz, channel 36) downloaded two 8 MiB responses from the

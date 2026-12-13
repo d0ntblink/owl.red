@@ -3,6 +3,7 @@ wifi_management_gateway: 10.0.10.1
 wifi_networks:
   private:
     vlan: 20
+    tagged: false
     ssid: owl.red
     credential_item: 44bcc98e-5388-4208-a1d5-b4e70030bac7
     bands: ["2.4", "5"]

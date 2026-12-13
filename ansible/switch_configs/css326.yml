@@ -174,6 +174,10 @@ ports:
     enabled: true
     assigned_to: nas.owl.red          # AQUA DAC → 82599ES iX10 — 10G storage uplink (active)
 
+cabinet_uplink:
+  port_number: 22
+  default_vlan_id: 20
+
 ingress_hardening:
   # Read-only candidate, deliberately outside the writable `vlans` list.
   native_membership_candidate:
@@ -202,6 +206,11 @@ vlans:
     member_ports: [5]          # Legacy row on a disabled port; not the native management path.
     name: "network-devices"   # 10.0.10.0/24 — infra mgmt, DHCP 100-199 via Technitium LXC
 
+
+  - vlan_id: 60
+    member_ports: [22, 25]
+    learning: true
+    name: "ap-mgmt"
   - vlan_id: 20
     member_ports: [22, 24, 25]
     learning: true

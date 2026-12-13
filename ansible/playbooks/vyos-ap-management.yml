@@ -1,0 +1,81 @@
+---
+- name: Stage the AP-only management network on edge
+  hosts: edge_router
+  gather_facts: false
+  vars_files:
+    - ../vars/gwn-manager.json
+  vars:
+    ap_management_apply_allowed: false
+    ap_management: "{{ access_point.tagged_management }}"
+  tasks:
+    - name: Require the reviewed AP management allocation
+      ansible.builtin.assert:
+        that:
+          - ap_management_apply_allowed | bool
+          - ansible_host == '10.0.10.1'
+          - vm_id | int == 103
+          - ap_management.vlan | int == 60
+          - ap_management.address == '10.0.60.107/24'
+          - ap_management.gateway == '10.0.60.1'
+          - container.address == '10.0.10.32/24'
+
+    - name: Add only the tagged AP gateway and host-specific traffic rules
+      ansible.builtin.raw: |
+        /bin/vbash -c '
+        source /opt/vyatta/etc/functions/script-template
+        configure
+        if /bin/cli-shell-api sessionChanged; then builtin exit 1; fi
+        if /bin/cli-shell-api existsActive interfaces ethernet eth1 vif 60; then
+          [[ $(/bin/cli-shell-api returnActiveValue interfaces ethernet eth1 vif 60 description) == OWL-AP-MANAGEMENT ]] || builtin exit 1
+        fi
+        for rule in 71 72 73; do
+          if /bin/cli-shell-api existsActive firewall ipv4 forward filter rule "$rule"; then
+            [[ $(/bin/cli-shell-api returnActiveValue firewall ipv4 forward filter rule "$rule" description) == OWL-AP-MANAGEMENT ]] || builtin exit 1
+          fi
+        done
+        set interfaces ethernet eth1 vif 60 address 10.0.60.1/24 &&
+        set interfaces ethernet eth1 vif 60 description OWL-AP-MANAGEMENT &&
+        set firewall ipv4 forward filter rule 71 description OWL-AP-MANAGEMENT &&
+        set firewall ipv4 forward filter rule 71 inbound-interface name eth1.60 &&
+        set firewall ipv4 forward filter rule 71 outbound-interface name eth1 &&
+        set firewall ipv4 forward filter rule 71 source address 10.0.60.107/32 &&
+        set firewall ipv4 forward filter rule 71 destination address 10.0.10.32/32 &&
+        set firewall ipv4 forward filter rule 71 destination port 10014 &&
+        set firewall ipv4 forward filter rule 71 protocol tcp &&
+        set firewall ipv4 forward filter rule 71 action accept &&
+        set firewall ipv4 forward filter rule 72 description OWL-AP-MANAGEMENT &&
+        set firewall ipv4 forward filter rule 72 inbound-interface name eth1.60 &&
+        set firewall ipv4 forward filter rule 72 outbound-interface name eth1 &&
+        set firewall ipv4 forward filter rule 72 source address 10.0.60.107/32 &&
+        set firewall ipv4 forward filter rule 72 destination address 10.0.10.30/32 &&
+        set firewall ipv4 forward filter rule 72 destination port 53 &&
+        set firewall ipv4 forward filter rule 72 protocol tcp_udp &&
+        set firewall ipv4 forward filter rule 72 action accept &&
+        set firewall ipv4 forward filter rule 73 description OWL-AP-MANAGEMENT &&
+        set firewall ipv4 forward filter rule 73 inbound-interface name eth1 &&
+        set firewall ipv4 forward filter rule 73 outbound-interface name eth1.60 &&
+        set firewall ipv4 forward filter rule 73 source address 10.0.10.0/24 &&
+        set firewall ipv4 forward filter rule 73 destination address 10.0.60.107/32 &&
+        set firewall ipv4 forward filter rule 73 destination port 22,443 &&
+        set firewall ipv4 forward filter rule 73 protocol tcp &&
+        set firewall ipv4 forward filter rule 73 action accept || { discard; builtin exit 1; }
+        if /bin/cli-shell-api sessionChanged; then
+          commit || builtin exit 1
+          save /config/config.boot || builtin exit 1
+          printf "OWL_AP_MANAGEMENT_APPLIED\n"
+        else
+          printf "OWL_AP_MANAGEMENT_UNCHANGED\n"
+        fi
+        exit
+        '
+      register: ap_management_result
+      changed_when: "'OWL_AP_MANAGEMENT_APPLIED' in ap_management_result.stdout"
+      failed_when: >-
+        ap_management_result.rc != 0 or
+        'OWL_AP_MANAGEMENT_' not in ap_management_result.stdout
+
+    - name: Verify the new connected AP management route
+      ansible.builtin.raw: ip -color=never -4 -o address show dev eth1.60
+      register: ap_management_interface
+      changed_when: false
+      failed_when: "'10.0.60.1/24' not in ap_management_interface.stdout"
