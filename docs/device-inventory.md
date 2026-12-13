@@ -758,6 +758,7 @@ MAC rather than its permanent address.
 | Interface | MAC | Address | Connection |
 |-----------|-----|---------|------------|
 | Wi-Fi identity verified by owner move and DHCP | `3c:6d:66:0e:1f:67` | `10.0.20.100` | Private VLAN 20 |
+| Ethernet | `3c:6d:66:0e:1f:69` | Observed `10.0.10.105` on native LAN, not a reservation | Approved for private VLAN 20, not yet admitted. Wired identity matched the known Cast receiver and its local neighbor entry on 2026-12-12. |
 
 ### camera-foyer
 

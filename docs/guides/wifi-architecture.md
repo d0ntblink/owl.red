@@ -14,8 +14,12 @@ cross-band isolation passed as recorded in
 
 The owner confirms the installed path: **CSS326 port 22 -> unmanaged switch**,
 branching to the **laptop** and the **cabinet MokerLink POE-G083GS uplink 10**.
+The MokerLink serves the wall Ethernet jacks, not just IoT devices and the AP.
 The AP path continues **MokerLink PoE port 4 -> GWN7660E NET/POE**. The MokerLink
-supplies power directly; no separate injector is used. Port 22 is a shared
+supplies power directly; no separate injector is used. Wired admission to private
+VLAN 20 is for approved interface MACs only. Do not make VLAN 20 the default
+for this branch: that would admit every untagged endpoint. A DHCP reservation
+does not select or enforce a wired VLAN. Port 22 is a shared
 hybrid uplink, not a dedicated laptop access or recovery port. Preserve its
 native management/client path and required tags; the upstream CSS326 cannot
 assign different VLAN permissions to these downstream branches through the
